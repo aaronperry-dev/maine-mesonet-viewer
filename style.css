@@ -1,8 +1,9 @@
 :root { --bg: #fff; --panel: rgba(255,255,255,.94); --text: #1a2230; --muted: #5b6676; --border: #c5cdd8; --map: #cfe0ec; }
 body.dark { --bg: #151b23; --panel: rgba(24,31,40,.94); --text: #e6eaee; --muted: #9aa6b4; --border: #3a4655; --map: #0d1721; }
 * { box-sizing: border-box; }
-html, body { height: 100%; margin: 0; }
-body { display: flex; flex-direction: column; height: 100dvh; background: var(--bg); color: var(--text); font: 14px/1.4 "Segoe UI", system-ui, -apple-system, Arial, sans-serif; }
+html, body { margin: 0; }
+#app { display: flex; flex-direction: column; height: 100vh; height: 100dvh; min-height: 420px; }
+body { background: var(--bg); color: var(--text); font: 14px/1.4 "Segoe UI", system-ui, -apple-system, Arial, sans-serif; }
 header, footer { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 7px 12px; }
 header { border-bottom: 1px solid var(--border); } footer { border-top: 1px solid var(--border); padding-bottom: max(7px, env(safe-area-inset-bottom)); }
 h1 { font-size: 15px; margin: 0; } #status { color: var(--muted); font-size: 12.5px; } #status.stale { color: #c0392b; font-weight: 700; }
@@ -49,3 +50,12 @@ button:disabled, input:disabled { opacity: .45; cursor: default; }
 @media (max-width: 700px) { #legend { bottom: 48px; } }
 #legend .bar { display: flex; width: 250px; height: 12px; margin-top: 3px; } #legend .bar i { flex: 1; }
 #legend .ticks { position: relative; width: 250px; height: 14px; font-size: 10px; color: var(--muted); } #legend .ticks span { position: absolute; transform: translateX(-50%); }
+
+/* description below the map */
+#method { max-width: 720px; margin: 0 auto; padding: 18px 16px 32px; }
+#method h2 { font-size: 16px; margin: 20px 0 8px; } #method li { margin-bottom: 9px; } #method ol { padding-left: 20px; }
+#method a { color: inherit; }
+#method .disclaimer { border: 1px solid var(--border); border-radius: 10px; padding: 10px 14px; margin: 0; }
+#method .formula { font-weight: 700; margin: 6px 0; }
+#method table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+#method th, #method td { text-align: left; padding: 5px 8px 5px 0; border-bottom: 1px solid var(--border); vertical-align: top; }

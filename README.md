@@ -4,6 +4,8 @@ A GitHub Pages map of Maine temperature every 5 minutes for the past 24 hours, o
 
 **Experimental.** Not an official analysis; not for safety decisions.
 
+**Not affiliated.** This page and its author are not affiliated with, or endorsed by, the Maine Mesonet program or the University of Maine.
+
 ## What the map shows
 
 One product, the **best estimate**, on RTMA's own 2.5 km cells:

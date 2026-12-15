@@ -10,6 +10,7 @@
 <link rel="stylesheet" href="style.css?v=__V__">
 </head>
 <body>
+<div id="app">
 <header>
   <h1>Maine Mesonet 2.5 km Temperature</h1>
   <span id="status" aria-live="polite">Loading&hellip;</span>
@@ -50,8 +51,32 @@
   <span id="timeLabel">&ndash;</span>
   <select id="selLoop" aria-label="Loop length"><option value="1">1 h loop</option><option value="3">3 h loop</option><option value="6">6 h loop</option><option value="12">12 h loop</option><option value="24" selected>24 h loop</option></select>
   <select id="selSpeed" aria-label="Loop speed"><option value="250">Slow</option><option value="120" selected>Normal</option><option value="60">Fast</option></select>
-  <span id="credit">Data compiled and map created by Aaron Perry (<a href="https://aaronperry-dev.github.io" target="_blank" rel="noopener">aaronperry-dev.github.io</a>)</span>
+  <span id="credit">Data compiled and map created by Aaron Perry (<a href="https://aaronperry-dev.github.io" target="_blank" rel="noopener">aaronperry-dev.github.io</a>). Not affiliated with the Maine Mesonet program or the University of Maine. <a href="#method" id="lnkMethod">How this is made &darr;</a></span>
 </footer>
+</div>
+<section id="method">
+  <p class="disclaimer"><b>Not affiliated.</b> This page and its author are not affiliated with, or endorsed by, the Maine Mesonet program or the University of Maine. It is an independent, experimental project and not an official analysis. Do not rely on it for safety decisions.</p>
+  <h2>How this temperature product is made</h2>
+  <ol>
+    <li><b>Station readings.</b> 5-minute air temperatures from the <span id="nStations"></span> <a href="https://mco.umaine.edu/mesonet/" target="_blank" rel="noopener">Maine Mesonet</a> stations, read from the data files behind the public Mesonet web page. A reading more than 14 °F from the NOAA analysis is treated as bad and left out.</li>
+    <li><b>Background grid.</b> NOAA's Real-Time Mesoscale Analysis (RTMA), an hourly temperature analysis on a 2.5 km grid. The map draws those grid cells and blends between hours to fill the 5-minute steps.</li>
+    <li><b>Station correction.</b> At each station, RTMA is subtracted from the reading. 60% of the average of those differences is added to every cell:
+      <p class="formula">T = RTMA + 0.6 &times; average(station &minus; RTMA)</p>
+      The same adjustment applies statewide, so the map will not exactly match each station reading. At least three stations must be reporting.</li>
+    <li><b>Newest frames.</b> Hourly RTMA arrives about 50 minutes after the hour. Until then, the last analysis is held, the average temperature change at the stations since that hour is added, and the result is averaged with a similar estimate from the 15-minute RTMA Rapid Update. These frames are recalculated once the next hourly analysis arrives.</li>
+    <li><b>Updates.</b> There is one frame every 5 minutes for the past 24 hours. The page is rebuilt automatically and can run late, so check the &ldquo;Latest obs&rdquo; time at the top.</li>
+  </ol>
+  <h2>How accurate is it?</h2>
+  <p>Each station was left out in turn and the estimate at its location compared with what it measured. Mean absolute error:</p>
+  <table>
+    <tr><th>Test</th><th>This product</th><th>RTMA alone</th></tr>
+    <tr><td>8 Nov to 14 Dec 2026, every 7 hours</td><td>1.33 °F</td><td>1.39 °F</td></tr>
+    <tr><td>8 to 15 Dec 2026, every 5 minutes</td><td>1.30 °F</td><td>1.30 °F</td></tr>
+  </table>
+  <p>The station correction adds only a little to RTMA. RTMA may already use these stations, which would make both figures look better than they are. Places far from any station, such as the mountains and north woods, are not checked by this test and may have larger errors.</p>
+  <p>For official station data, visit the Maine Mesonet. For forecasts and warnings, visit <a href="https://www.weather.gov/" target="_blank" rel="noopener">weather.gov</a>.</p>
+  <p><a href="#app" id="lnkTop">Back to the map &uarr;</a></p>
+</section>
 <script src="leaflet.js?v=__V__"></script>
 <script src="basemap.js?v=__V__"></script>
 <script src="colors.js?v=__V__"></script>

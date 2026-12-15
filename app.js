@@ -252,6 +252,7 @@ async function refresh() {
     pix = null; centers = null;
     $('#rngTime').max = man.frames.length - 1;
     stationList(); status(); about();
+    $('#nStations').textContent = man.stations.length;
     const j = man.frames.findIndex((f) => f.time === here);
     if (!S.playing) await show(atEnd || j < 0 ? man.frames.length - 1 : j);
   } catch (e) { console.warn(e); if (!S.man) $('#status').textContent = 'No data yet: run the "Update viewer" workflow'; else status(); }
@@ -335,6 +336,8 @@ $('#frmFind').onsubmit = async (e) => {
 };
 
 // ---------------------------------------------------------------- controls
+for (const [link, target] of [['#lnkMethod', '#method'], ['#lnkTop', '#app']])          // the URL hash holds the map view
+  $(link).onclick = (e) => { e.preventDefault(); $(target).scrollIntoView({ behavior: 'smooth' }); };
 $('#btnPlay').onclick = () => play(!S.playing);
 $('#btnPrev').onclick = () => { play(false); if (S.man) show(S.i - 1); };
 $('#btnNext').onclick = () => { play(false); if (S.man) show(S.i + 1); };
@@ -348,7 +351,7 @@ $('#selRegion').onchange = (e) => {
   e.target.value = '';
 };
 document.addEventListener('keydown', (e) => {
-  if (!S.man || /INPUT|SELECT|BUTTON/.test(e.target.tagName)) return;
+  if (!S.man || window.scrollY > 40 || /INPUT|SELECT|BUTTON|^A$/.test(e.target.tagName)) return;          // leave keys alone while reading
   if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { play(false); show(S.i + (e.key === 'ArrowLeft' ? -1 : 1)); e.preventDefault(); }
   if (e.key === ' ') { play(!S.playing); e.preventDefault(); }
 }, true);
