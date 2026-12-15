@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Build 24 hours of 5-minute Maine Mesonet temperature frames for the web viewer.
+"""Build 24 hours of 5-minute Maine temperature frames (the best estimate) for the web viewer.
 
 Best estimate = hourly RTMA + 60% of the mean (station ob - RTMA) over the Mesonet.
 RTMA is interpolated between hours. After the newest analysis it is held, and the average
-station temperature change since that hour is added.
+station temperature change since that hour is added, and the result is averaged with the
+same estimate made from the newer 15-minute RTMA Rapid Update.
 
     python build.py --out site/data
 """
@@ -17,8 +18,6 @@ import numpy as np
 import pygrib
 import pyproj
 
-from analysis import barnes_matrix, koch_kappa, leave_one_out
-
 MCO = "https://mco.umaine.edu/mesonet/"
 S3 = "https://noaa-rtma-pds.s3.amazonaws.com/"
 ET = ZoneInfo("America/New_York")               # Mesonet CSV stamps are Eastern
@@ -28,6 +27,7 @@ HOURS = 24
 MAX_INNOV = 8.0                                  # degC, gross-error check against RTMA
 F_STEP = 0.25                                    # finest degF per byte code
 SHARE = 0.6                                      # of the mean Mesonet-minus-RTMA offset (chosen by test, README)
+RU_SHARE = 0.5                                   # the same, against the Rapid Update
 BBOX = (-71.35, -66.75, 42.90, 47.60)            # RTMA subset: west, east, south, north
 HERE = Path(__file__).resolve().parent
 
@@ -101,9 +101,13 @@ def station_obs(st, cached, now):
     return {"series": {k: v for k, v in series.items() if k >= oldest}, "col": col}
 
 
-# ---------------------------------------------------------------- RTMA (hourly)
+# ---------------------------------------------------------------- RTMA (hourly) and Rapid Update
 def rtma_url(t):
     return f"{S3}rtma2p5.{t:%Y%m%d}/rtma2p5.t{t:%H}z.2dvaranl_ndfd.grb2_wexp"
+
+
+def ru_url(t):
+    return f"{S3}rtma2p5_ru.{t:%Y%m%d}/rtma2p5_ru.t{t:%H%M}z.2dvaranl_ndfd.grb2"
 
 
 def available_cycles(now):
@@ -115,15 +119,15 @@ def available_cycles(now):
     return sorted(set(found))
 
 
-def download_tmp(t):
+def download_tmp(t, url=rtma_url):
     """The 2 m temperature GRIB message only, located through the .idx file."""
     try:
-        lines = get(rtma_url(t) + ".idx")[1].decode().split("\n")
+        lines = get(url(t) + ".idx")[1].decode().split("\n")
         for i, line in enumerate(lines):
             f = line.split(":")
             if len(f) > 4 and f[3] == "TMP" and f[4] == "2 m above ground":
                 end = int(lines[i + 1].split(":")[1]) - 1
-                return t, get(rtma_url(t), start=int(f[1]), end=end)[1]
+                return t, get(url(t), start=int(f[1]), end=end)[1]
     except (OSError, IndexError) as e:
         print(f"  RTMA {t:%d/%H%M}z skipped: {e}")
     return t, None
@@ -171,6 +175,29 @@ def rtma_fields(now, cache):
     return {t: np.load(name(t)) / 100.0 for t in wanted if name(t).exists()}
 
 
+def ru_fields(since, end, cache):
+    """{valid time: degC} Rapid Update analyses from the newest hourly one onward. Same grid as hourly."""
+    folder = cache / "ru"
+    folder.mkdir(exist_ok=True)
+    fields, t = {}, since
+    while t <= end:
+        name = folder / f"{t:%Y%m%d%H%M}.npy"
+        if not name.exists():
+            try:
+                body = download_tmp(t, ru_url)[1]          # not published yet: 404, skipped
+                if body:
+                    np.save(name, np.round(decode(body, cache) * 100).astype(np.int16))
+            except OSError:
+                pass
+        if name.exists():
+            fields[t] = np.load(name) / 100.0
+        t += timedelta(minutes=15)
+    for old in folder.glob("*.npy"):
+        if old.stem < f"{since - timedelta(hours=3):%Y%m%d%H%M}":
+            old.unlink()
+    return fields
+
+
 def at_time(fields, times, t):
     """Linear interpolation between analyses; held outside them. -> (field, newest used, held)"""
     k = np.searchsorted([x.timestamp() for x in times], t.timestamp())
@@ -183,20 +210,20 @@ def at_time(fields, times, t):
     return (1 - w) * fields[a] + w * fields[b], b, False
 
 
-def mesonet_shift(obs, rtma_stn, obs_then=None):
+def mesonet_shift(obs, rtma_stn, obs_then=None, share=SHARE):
     """Statewide correction (degC) added to RTMA.
 
-    Normally SHARE x mean(ob - RTMA). For a held analysis pass obs_then, the obs at the
+    Normally share x mean(ob - RTMA). For a held analysis pass obs_then, the obs at the
     analysis hour: the offset is taken at that hour and the full mean station change since
     then is added on top.
     """
     if obs_then is None:
         d = obs - rtma_stn
         d = d[np.abs(d) <= MAX_INNOV]
-        return SHARE * d.mean() if d.size else 0.0
+        return share * d.mean() if d.size else 0.0
     change = obs - obs_then
     change = change[np.isfinite(change) & (np.abs(obs_then - rtma_stn) <= MAX_INNOV)]
-    return mesonet_shift(obs_then, rtma_stn) + (change.mean() if change.size else 0.0)
+    return mesonet_shift(obs_then, rtma_stn, share=share) + (change.mean() if change.size else 0.0)
 
 
 # ---------------------------------------------------------------- native grid
@@ -238,13 +265,11 @@ class Geometry:
         self.cj, self.ci = np.nonzero(inmaine)           # row, column of every Maine cell
         j0, j1, i0, i1 = self.cj.min(), self.cj.max() + 1, self.ci.min(), self.ci.max() + 1
         self.mask = inmaine[j0:j1, i0:i1]                # rows run south to north
-        self.cells = np.column_stack([self.x[self.ci], self.y[self.cj]])
         sx, sy = proj([s["lon"] for s in stations], [s["lat"] for s in stations])
         self.stn = np.column_stack([sx, sy]) / 1000
         self.grid = {"x0": float(self.x[i0]), "y0": float(self.y[j0]),
                      "dx": float(self.x[1] - self.x[0]), "dy": float(self.y[1] - self.y[0]),
                      "nx": int(i1 - i0), "ny": int(j1 - j0), **lcc_constants(params)}
-        self.kappa = koch_kappa(self.stn)
 
     def at_stations(self, field):
         """Bilinear interpolation of a native field to the station points."""
@@ -255,16 +280,13 @@ class Geometry:
         return ((1 - a) * (1 - b) * field[j, i] + a * (1 - b) * field[j, i + 1]
                 + (1 - a) * b * field[j + 1, i] + a * b * field[j + 1, i + 1])
 
-    def nearest_cell(self, k):
-        return int(((self.cells - self.stn[k]) ** 2).sum(1).argmin())
-
-
 # ---------------------------------------------------------------- frames
 to_f = lambda c: np.asarray(c) * 1.8 + 32
 
 
 def encode(mask, planes):
-    """Three uint8 planes (fine, coarse, RTMA); 0 = outside Maine. -> (offset, step, gzip bytes)"""
+    """One uint8 layer per plane (the viewer uses one: the best estimate); 0 = outside Maine.
+    -> (offset degF, step, gzip bytes)"""
     values = [to_f(p) for p in planes]
     offset = float(np.floor(min(v.min() for v in values)))
     span = max(v.max() for v in values) - offset
@@ -307,10 +329,11 @@ def build(out, cache, now=None):
         sys.exit("No RTMA analyses available.")
     times = sorted(fields)
     geo = Geometry(stations, cache)
-    near = [geo.nearest_cell(k) for k in range(len(stations))]
+    ru = ru_fields(times[-1], end, cache)                    # only matters after the newest hourly analysis
+    ru_times = sorted(ru)
 
-    matrices, frames, written = {}, [], set()
-    errors = {"Best estimate": [], "Raw RTMA": [], "Mesonet 2.5 km": [], "Mesonet only": []}
+    frames, written = [], set()
+    errors = {"Best estimate": [], "Raw RTMA": []}
     t = end - timedelta(hours=HOURS)
     while t <= end:
         key = f"{t:%Y%m%d%H%M}"
@@ -319,18 +342,19 @@ def build(out, cache, now=None):
         rtma_stn = geo.at_stations(field)
         ok = np.abs(rtma_stn - obs) <= MAX_INNOV          # False where the ob is missing
         if ok.sum() >= 3:
-            tag = tuple(ok)
-            if tag not in matrices:
-                matrices[tag] = barnes_matrix(geo.stn[ok], geo.cells, geo.kappa)
-            a = matrices[tag]
-            rtma = field[geo.cj, geo.ci]
-            coarse = a @ obs[ok]
-            fine = coarse + rtma - a @ rtma_stn[ok]
-            offset, step, blob = encode(geo.mask, [fine, coarse, rtma])
-            then = None
-            if held and t > newest:
-                then = np.array([s.get(f"{newest:%Y%m%d%H%M}", np.nan) for s in series])
+            obs_at = lambda when: np.array([s.get(f"{when:%Y%m%d%H%M}", np.nan) for s in series])
+            then = obs_at(newest) if held and t > newest else None
             shift = mesonet_shift(obs, rtma_stn, then)
+            base, base_stn, ru_used = field[geo.cj, geo.ci], rtma_stn, None
+            if then is not None and ru_times and ru_times[-1] > newest:
+                # average the held hourly estimate with the fresher Rapid Update one
+                ru_field, ru_used, ru_held = at_time(ru, ru_times, t)
+                ru_stn = geo.at_stations(ru_field)
+                ru_then = obs_at(ru_used) if ru_held and t > ru_used else None
+                shift = (shift + mesonet_shift(obs, ru_stn, ru_then, share=RU_SHARE)) / 2
+                base = (base + ru_field[geo.cj, geo.ci]) / 2
+                base_stn = (rtma_stn + ru_stn) / 2
+            offset, step, blob = encode(geo.mask, [base + shift])
             name = f"f_{key}.bin.gz"
             (out / name).write_bytes(blob)
             written.add(name)
@@ -338,15 +362,12 @@ def build(out, cache, now=None):
             frames.append({
                 "time": f"{t:%Y-%m-%dT%H:%MZ}", "file": name, "offset": offset, "step": step,
                 "obs": [num(to_f(v)) if g else None for v, g in zip(obs, ok)],
-                "fine": [num(to_f(fine[c])) for c in near],
-                "rtma": [num(to_f(v)) for v in rtma_stn],
                 "shift": round(float(shift) * 1.8, 2),             # degF
                 "rtma_time": f"{newest:%Y-%m-%dT%H:%MZ}", "held": bool(held),
+                "best": [num(to_f(v + shift)) for v in base_stn],
+                "ru_time": f"{ru_used:%Y-%m-%dT%H:%MZ}" if ru_used else None,
             })
             if t in fields:                                # skill, at real analysis times only
-                c, f = leave_one_out(geo.stn[ok], obs[ok], rtma_stn[ok], geo.kappa)
-                errors["Mesonet only"] += list(np.abs(c) * 1.8)
-                errors["Mesonet 2.5 km"] += list(np.abs(f) * 1.8)
                 for k in np.flatnonzero(ok):             # same rule as the map, without station k
                     use = ok.copy()
                     use[k] = False

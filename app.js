@@ -1,18 +1,11 @@
-/* Maine Mesonet 2.5 km temperature viewer.  Each frame is a gzip file of three uint8 planes (Mesonet 2.5 km,
- * Mesonet only, RTMA) on RTMA's own Lambert conformal cells; 0 = outside Maine (see build.py encode()).
- * The page finds the cell under every screen pixel once per view, so changing frames is a table lookup.
- * Best estimate = RTMA + the frame's Mesonet shift.  RTMA difference = Mesonet 2.5 km - Mesonet only. */
+/* Maine Mesonet 2.5 km temperature viewer.  Each frame is a gzip file of one uint8 plane, the best estimate, on
+ * RTMA's own Lambert conformal cells; 0 = outside Maine (see build.py encode()).
+ * The page finds the cell under every screen pixel once per view, so changing frames is a table lookup. */
 'use strict';
 (function () {
 const $ = (s) => document.querySelector(s);
-const S = { man: null, i: 0, playing: false, product: 'best', opacity: 0.9, cur: null, loop: 24, speed: 120, stations: true, shade: 1, numbers: true };
-const PRODUCTS = {
-  best: { title: 'Best Estimate (°F)', note: 'RTMA plus the Mesonet offset', ramp: TEMP_RAMP },
-  fine: { title: 'Mesonet 2.5 km (°F)', note: 'Station analysis plus RTMA detail', ramp: TEMP_RAMP },
-  coarse: { title: 'Mesonet Only (°F)', note: 'Two-pass Barnes of the stations', ramp: TEMP_RAMP },
-  diff: { title: 'RTMA Difference Grid (°F)', note: 'Detail RTMA adds to the stations', ramp: DIFF_RAMP },
-  rtma: { title: 'RTMA (°F)', note: 'Hourly analysis, interpolated to 5 minutes', ramp: TEMP_RAMP },
-};
+const S = { man: null, i: 0, playing: false, opacity: 0.9, cur: null, loop: 24, speed: 120, stations: true, shade: 1, numbers: true };
+const TITLE = 'Best Estimate (°F)';
 
 const rgb = (h) => [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)];
 const pack = (c) => (0xff000000 | (c[2] << 16) | (c[1] << 8) | c[0]) >>> 0;
@@ -29,8 +22,7 @@ function blend(ramp, v) {
   const a = rgb(ramp.colors[k]), b = rgb(ramp.colors[k + 1]);
   return a.map((c, i) => Math.round(c + (b[i] - c) * t));
 }
-const stepOf = (ramp) => (ramp === DIFF_RAMP ? S.shade / 2 : S.shade);
-const shadeRGB = (ramp, v) => (S.shade === 5 ? rgb(ramp.colors[binOf(ramp, v)]) : blend(ramp, (Math.floor(v / stepOf(ramp)) + 0.5) * stepOf(ramp)));
+const shadeRGB = (ramp, v) => (S.shade === 5 ? rgb(ramp.colors[binOf(ramp, v)]) : blend(ramp, (Math.floor(v / S.shade) + 0.5) * S.shade));
 const fmt = (t, o) => t.toLocaleString('en-US', Object.assign({ timeZone: 'America/New_York' }, o));
 const clock = (t) => fmt(t, { hour: 'numeric', minute: '2-digit' });
 const signed = (v) => (Math.abs(v) < 0.05 ? '0.0' : `${v > 0 ? '+' : '−'}${Math.abs(v).toFixed(1)}`);
@@ -86,15 +78,9 @@ function cellAt(lat, lon) {
   const g = S.man.grid, [x, y] = project(lat, lon), i = Math.round((x - g.x0) / g.dx), j = Math.round((y - g.y0) / g.dy);
   return i >= 0 && i < g.nx && j >= 0 && j < g.ny ? j * g.nx + i : -1;
 }
-// value of the product at grid cell k in deg F, or null outside Maine
-function cellValue(f, k, product = S.product) {
-  const g = S.man.grid, n = g.nx * g.ny, d = f.planes;
-  if (k < 0 || !d[k]) return null;
-  const at = (p) => f.meta.offset + (d[p * n + k] - 1) * f.meta.step;
-  if (product === 'fine') return at(0);
-  if (product === 'coarse') return at(1);
-  if (product === 'diff') return at(0) - at(1);
-  return at(2) + (product === 'best' ? f.meta.shift : 0);
+// temperature at grid cell k in deg F, or null outside Maine
+function cellValue(f, k) {
+  return k < 0 || !f.planes[k] ? null : f.meta.offset + (f.planes[k] - 1) * f.meta.step;
 }
 
 // ---------------------------------------------------------------- drawing
@@ -126,14 +112,14 @@ function draw() {
   const f = S.cur;
   if (!f) return;
   const g = S.man.grid, { idx, img } = lookup(w, h), ctx = canvas.getContext('2d'), out = new Uint32Array(img.data.buffer);
-  const ramp = PRODUCTS[S.product].ramp, colors = new Map(), cell = new Uint32Array(g.nx * g.ny);
+  const ramp = TEMP_RAMP, colors = new Map(), cell = new Uint32Array(g.nx * g.ny);
   let lo = Infinity, hi = -Infinity;
   for (let k = 0; k < cell.length; k++) {
     const v = cellValue(f, k);
     if (v === null) continue;
     if (v < lo) lo = v;
     if (v > hi) hi = v;
-    const q = S.shade === 5 ? binOf(ramp, v) : Math.floor(v / stepOf(ramp));
+    const q = S.shade === 5 ? binOf(ramp, v) : Math.floor(v / S.shade);
     let c = colors.get(q);
     if (c === undefined) colors.set(q, (c = pack(shadeRGB(ramp, v))));
     cell[k] = c;
@@ -144,6 +130,7 @@ function draw() {
   legend(lo, hi);
 }
 map.on('moveend resize zoomend', draw);
+if (window.ResizeObserver) new ResizeObserver(() => map.invalidateSize()).observe($('#map'));          // the header can grow after load
 
 let centers = null;          // lat, lon of every cell, made once
 function numbers(ctx, f) {
@@ -180,7 +167,6 @@ function stationList() {
     markers.set(s.sid, m);
   });
 }
-const gridAt = (meta, k) => ({ best: meta.rtma[k] + meta.shift, fine: meta.fine[k], rtma: meta.rtma[k] }[S.product]);
 function drawStations() {
   const meta = S.man.frames[S.i];
   S.man.stations.forEach((s, k) => {
@@ -189,8 +175,7 @@ function drawStations() {
     if (!map.hasLayer(m)) m.addTo(map);
     const el = m.getElement();
     if (!el) return;
-    const dot = ob === null || S.product === 'diff';
-    el.innerHTML = dot ? '<i class="dot"></i>' : `<span style="border-color:${colorOf(TEMP_RAMP, ob)}">${Math.round(ob)}°</span>`;
+    el.innerHTML = ob === null ? '<i class="dot"></i>' : `<span style="border-color:${colorOf(TEMP_RAMP, ob)}">${Math.round(ob)}°</span>`;
   });
   if (openStation) popup(openStation);
 }
@@ -206,18 +191,19 @@ function spark(k) {
     <div class="range"><span>24 h low ${lo.toFixed(1)}°</span><span>high ${hi.toFixed(1)}°</span></div>`;
 }
 function popup(sid) {
-  const k = S.man.stations.findIndex((s) => s.sid === sid), meta = S.man.frames[S.i], ob = meta.obs[k], g = gridAt(meta, k);
+  const k = S.man.stations.findIndex((s) => s.sid === sid), meta = S.man.frames[S.i], ob = meta.obs[k], g = meta.best[k];
   const row = (a, b) => `<tr><td>${a}</td><td>${b}</td></tr>`;
   markers.get(sid).setPopupContent(`<b>${S.man.stations[k].name}</b> <small>${sid} · ${clock(new Date(meta.time))}</small>
-    <table>${row('Observed', ob === null ? 'missing' : `${ob.toFixed(1)} °F`)}${g === undefined ? '' : row(PRODUCTS[S.product].title.replace(' (°F)', ''), `${g.toFixed(1)} °F`)}</table>${spark(k)}`);
+    <table>${row('Observed', ob === null ? 'missing' : `${ob.toFixed(1)} °F`)}${g === undefined ? '' : row('Best estimate', `${g.toFixed(1)} °F`)}</table>${spark(k)}`);
 }
 
 // ---------------------------------------------------------------- time
 function label(meta) {
   const t = new Date(meta.time);
   let text = `${fmt(t, { weekday: 'short' })} ${clock(t)} ET · ${meta.time.slice(11, 16)}Z`;
-  if (S.product === 'best') text += ` · Mesonet offset ${signed(meta.shift)}°`;
-  if (meta.held && S.product !== 'coarse') text += ` · RTMA held from ${meta.rtma_time.slice(11, 16)}Z`;
+  text += ` · Mesonet offset ${signed(meta.shift)}°`;
+  if (meta.held) text += ` · RTMA held from ${meta.rtma_time.slice(11, 16)}Z`;
+  if (meta.ru_time) text += ` + Rapid Update ${meta.ru_time.slice(11, 16)}Z`;
   return text;
 }
 async function show(i) {
@@ -274,27 +260,26 @@ async function refresh() {
 // ---------------------------------------------------------------- legend, hover, sources
 let legendKey = '';
 function legend(lo, hi) {          // spans the values on screen, so each shade can be read
-  const p = PRODUCTS[S.product], diff = p.ramp === DIFF_RAMP;
-  let from = -10, to = 10;
-  if (!diff && lo !== undefined) {
+  let from = 30, to = 50;
+  if (lo !== undefined) {
     from = Math.floor((lo - 1) / 5) * 5; to = Math.ceil((hi + 1) / 5) * 5;
     while (to - from < 20) { from -= 5; if (to - from < 20) to += 5; }
   }
-  const key = [S.product, S.shade, from, to].join();
+  const key = [S.shade, from, to].join();
   if (key === legendKey) return;
   legendKey = key;
-  const step = S.shade === 5 ? (diff ? 0.5 : 1) : stepOf(p.ramp);
+  const step = S.shade === 5 ? 1 : S.shade;
   let bar = '', ticks = '';
-  for (let v = from; v < to; v += step) bar += `<i style="background:rgb(${shadeRGB(p.ramp, v + step / 2)})"></i>`;
+  for (let v = from; v < to; v += step) bar += `<i style="background:rgb(${shadeRGB(TEMP_RAMP, v + step / 2)})"></i>`;
   const every = to - from > 45 ? 10 : 5;
-  for (let v = diff ? from : Math.ceil(from / every) * every; v <= to; v += every) ticks += `<span style="left:${((v - from) / (to - from)) * 100}%">${v}</span>`;
-  $('#legend').innerHTML = `<b class="t">${p.title}</b><div class="bar">${bar}</div><div class="ticks">${ticks}</div><div class="note">${p.note}</div>`;
+  for (let v = Math.ceil(from / every) * every; v <= to; v += every) ticks += `<span style="left:${((v - from) / (to - from)) * 100}%">${v}</span>`;
+  $('#legend').innerHTML = `<b class="t">${TITLE}</b><div class="bar">${bar}</div><div class="ticks">${ticks}</div><div class="note">RTMA plus the Mesonet offset</div>`;
 }
 function hover(e) {
   const tip = $('#tip'), f = S.cur;
   const v = f ? cellValue(f, cellAt(e.latlng.lat, e.latlng.lng)) : null;
   if (v === null) { tip.hidden = true; return; }
-  tip.textContent = `${S.product === 'diff' ? signed(v) : v.toFixed(1)} °F`;
+  tip.textContent = `${v.toFixed(1)} °F`;
   tip.hidden = false;
   const W = map.getSize(), x = e.containerPoint.x, y = e.containerPoint.y;
   tip.style.left = `${x + 16 + tip.offsetWidth > W.x ? x - tip.offsetWidth - 14 : x + 16}px`;
@@ -307,7 +292,7 @@ function about() {
   const skill = Object.entries((S.man && S.man.skill_mae_f) || {}).map(([k, v]) => `<tr><td>${k}</td><td>${v.toFixed(2)} °F</td></tr>`).join('');
   $('#about').innerHTML = `<b>Sources and method</b>
     <p>5-minute temperatures from the <a href="https://mco.umaine.edu/mesonet/" target="_blank" rel="noopener">Maine Mesonet</a> and hourly NOAA RTMA 2.5 km analyses.
-    <b>Best estimate</b> is RTMA plus 60% of the average station-minus-RTMA difference. Frames newer than the latest RTMA hold it and add the average station temperature change since then.</p>
+    <b>Best estimate</b> is RTMA plus 60% of the average station-minus-RTMA difference. Frames newer than the latest RTMA hold it, add the average station temperature change since then, and average that with the newer 15-minute RTMA Rapid Update.</p>
     <p>Mean error at a station left out of the analysis, past 24 hours:</p><table>${skill}</table>
     <p>Experimental. Not an official analysis; not for safety decisions.</p>`;
 }
@@ -356,12 +341,6 @@ $('#btnNext').onclick = () => { play(false); if (S.man) show(S.i + 1); };
 $('#rngTime').oninput = (e) => { play(false); if (S.man) show(+e.target.value); };
 $('#selLoop').onchange = (e) => { S.loop = +e.target.value; if (S.playing) play(true); };
 $('#selSpeed').onchange = (e) => { S.speed = +e.target.value; };
-$('#selProduct').onchange = (e) => {
-  S.product = e.target.value;
-  $('#tip').hidden = true;
-  legend();
-  if (S.man) show(S.i);
-};
 $('#selRegion').onchange = (e) => {
   if (!e.target.value) return;
   unpin(); map.closePopup();

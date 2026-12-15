@@ -4,19 +4,15 @@ A GitHub Pages map of Maine temperature every 5 minutes for the past 24 hours, o
 
 **Experimental.** Not an official analysis; not for safety decisions.
 
-## Products
+## What the map shows
 
-| Product | What it is |
-| --- | --- |
-| Best estimate (default) | Hourly RTMA + 60% of the mean (station ob - RTMA) over the Mesonet |
-| Mesonet 2.5 km | Barnes analysis of the stations + RTMA detail (RTMA minus RTMA as sampled by the stations) |
-| Mesonet only | Two-pass Barnes analysis of the stations |
-| RTMA difference grid | The detail RTMA adds to the station analysis |
-| RTMA | Hourly analysis, interpolated to 5 minutes |
+One product, the **best estimate**, on RTMA's own 2.5 km cells:
 
-The map draws RTMA's own 2.5 km cells (no resampling), shaded in 1 °F steps of the RTMA viewer's ramp (2 °F and 5 °F under Layers). Cell values appear when zoomed in.
+`T = RTMA + 0.6 x mean(station ob - RTMA at the station)`
 
-Frames newer than the latest RTMA hold it and add the average station temperature change since that hour.
+RTMA is interpolated between its hourly analyses. Frames newer than the latest one hold it, add the average station temperature change since that hour, and average the result with the same estimate from the newer 15-minute RTMA Rapid Update (offset share 0.5).
+
+Colors are 1 °F steps of the RTMA viewer's ramp (2 °F and 5 °F under Layers). Cell values appear when zoomed in.
 
 ## Why this method
 
@@ -34,6 +30,7 @@ Leave-one-station-out, 1 Sep to 14 Dec 2026, sampled every 7 hours (MAE, °F). S
 * The 15-minute RTMA rapid update was worse than hourly RTMA (1.53 vs 1.36).
 * For an analysis 1 h old, adding the station trend lowered the error from 1.92 to 1.57 °F (9 to 15 Dec 2026).
 * The observations in the long test are hourly means centered on the analysis time.
+* With 5-minute observations, 8 to 15 Dec 2026: best estimate 1.30, Rapid Update alone 1.60. For the newest frames, averaging in the Rapid Update lowered the error from 1.63 to 1.55 (one week of testing).
 * RTMA may already assimilate these stations, which would make the test optimistic.
 
 ## Set up (once)
