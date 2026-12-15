@@ -236,16 +236,32 @@ def station_weights(targets, stations):
     return np.linalg.solve(gauss(stations, stations) + noise, gauss(stations, targets)).T
 
 
-def difference(targets, stations, obs, base_stn, shift, use):
-    """The difference grid (degC) added to RTMA at the target points.
+def analysis(targets, stations, obs, rtma, rtma_stn, shift, use):
+    """Temperature (degC) at the target points. rtma is RTMA there, rtma_stn is RTMA at the stations.
 
-    Each usable station differs from RTMA by (ob - RTMA). The statewide part of that is
-    shift; what a station still differs by after it is spread around that station, so the
-    grid comes close to the reading there and falls back to shift far from any station.
+    1. mesonet     the usable station readings, interpolated to the points
+    2. difference  RTMA minus that Mesonet grid
+    3. detail      what is left of the difference after removing RTMA's disagreement with the
+                   stations (RTMA's station values interpolated the same way, minus the Mesonet
+                   grid): RTMA's own terrain and coastline pattern
+    The result is mesonet + detail. Without step 3, adding the difference back would just
+    return RTMA. Far from every station only part of the average disagreement is kept (shift,
+    see mesonet_shift), because keeping all of it tested no better than RTMA alone.
     """
     if not use.any():
-        return np.full(len(targets), float(shift))
-    return shift + station_weights(targets, stations[use]) @ (obs[use] - base_stn[use] - shift)
+        return rtma + shift
+    weights = station_weights(targets, stations[use])
+
+    def interpolate(values):                      # about the station mean, so it fills the whole map
+        return values.mean() + weights @ (values - values.mean())
+
+    mesonet = interpolate(obs[use])
+    difference = rtma - mesonet
+    disagreement = interpolate(rtma_stn[use]) - mesonet
+    detail = difference - disagreement
+    far = 1 - weights.sum(axis=1)                 # 0 near stations, 1 far from all of them
+    damping = far * ((obs[use] - rtma_stn[use]).mean() - shift)
+    return mesonet + detail - damping
 
 
 # ---------------------------------------------------------------- native grid
@@ -377,8 +393,8 @@ def build(out, cache, now=None):
                 shift = (shift + mesonet_shift(obs, ru_stn, ru_then, share=RU_SHARE)) / 2
                 base = (base + ru_field[geo.cj, geo.ci]) / 2
                 base_stn = (rtma_stn + ru_stn) / 2
-            grid_diff = difference(geo.cells, geo.stn, obs, base_stn, shift, ok)
-            offset, step, blob = encode(geo.mask, [base + grid_diff])
+            cells = analysis(geo.cells, geo.stn, obs, base, base_stn, shift, ok)
+            offset, step, blob = encode(geo.mask, [cells])
             name = f"f_{key}.bin.gz"
             (out / name).write_bytes(blob)
             written.add(name)
@@ -388,7 +404,7 @@ def build(out, cache, now=None):
                 "obs": [num(to_f(v)) if g else None for v, g in zip(obs, ok)],
                 "shift": round(float(shift) * 1.8, 2),             # degF
                 "rtma_time": f"{newest:%Y-%m-%dT%H:%MZ}", "held": bool(held),
-                "best": [num(to_f(v)) for v in base_stn + difference(geo.stn, geo.stn, obs, base_stn, shift, ok)],
+                "best": [num(to_f(v)) for v in analysis(geo.stn, geo.stn, obs, base_stn, base_stn, shift, ok)],
                 "ru_time": f"{ru_used:%Y-%m-%dT%H:%MZ}" if ru_used else None,
             })
             if t in fields:                                # skill, at real analysis times only
@@ -396,7 +412,7 @@ def build(out, cache, now=None):
                     use = ok.copy()
                     use[k] = False
                     part = mesonet_shift(obs[use], rtma_stn[use], None if then is None else then[use])
-                    guess = rtma_stn[k] + difference(geo.stn[k:k + 1], geo.stn, obs, rtma_stn, part, use)[0]
+                    guess = analysis(geo.stn[k:k + 1], geo.stn, obs, rtma_stn[k:k + 1], rtma_stn, part, use)[0]
                     errors["Best estimate"].append(abs(guess - obs[k]) * 1.8)
                 errors["Raw RTMA"] += list(np.abs(rtma_stn[ok] - obs[ok]) * 1.8)
         t += STEP

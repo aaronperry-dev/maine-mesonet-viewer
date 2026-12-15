@@ -60,10 +60,13 @@
   <ol>
     <li><b>Station readings.</b> 5-minute air temperatures from the <span id="nStations"></span> <a href="https://mco.umaine.edu/mesonet/" target="_blank" rel="noopener">Maine Mesonet</a> stations, read from the data files behind the public Mesonet web page. A reading more than 14 °F from the NOAA analysis is treated as bad and left out.</li>
     <li><b>Background grid.</b> NOAA's Real-Time Mesoscale Analysis (RTMA), an hourly temperature analysis on a 2.5 km grid. The map draws those grid cells and blends between hours to fill the 5-minute steps.</li>
-    <li><b>Difference grid.</b> At each station, RTMA is subtracted from the reading. Those differences are turned into a 2.5 km grid and added to RTMA cell by cell:
-      <p class="formula">T = RTMA + difference grid</p>
-      The grid has two parts. 60% of the average difference applies statewide. What each station still differs by is then spread around it, fading over roughly 20 to 30 miles. The map therefore comes close to each station reading, and far from any station it keeps only the statewide part. At least three stations must be reporting.</li>
-    <li><b>Newest frames.</b> Hourly RTMA arrives about 50 minutes after the hour. Until then, the last analysis is held, the average temperature change at the stations since that hour is added, and the result is averaged with a similar estimate from the 15-minute RTMA Rapid Update. These frames are recalculated once the next hourly analysis arrives.</li>
+    <li><b>Mesonet grid.</b> The station readings are interpolated to every 2.5 km cell (Gaussian optimum interpolation). This comes first and is smooth, because there are only a few stations.</li>
+    <li><b>Difference grid.</b> The Mesonet grid is then subtracted from the RTMA grid, cell by cell:
+      <p class="formula">Difference = RTMA &minus; Mesonet grid</p></li>
+    <li><b>Downscaling.</b> The difference holds two things: RTMA&rsquo;s fine pattern (hills, valleys, coast) and places where RTMA disagrees with the stations. To tell them apart, RTMA&rsquo;s values at the stations are interpolated the same way as the readings. Taking the disagreement out of the difference leaves only the fine detail, which is added to the Mesonet grid:
+      <p class="formula">T = Mesonet grid + RTMA detail</p>
+      The map therefore comes close to each station reading. Farther than about 20 to 30 miles from the stations, it moves toward RTMA plus 60% of the average station difference, which tested better than following the stations fully. At least three stations must be reporting.</li>
+    <li><b>Newest frames.</b> Hourly RTMA arrives about 50 minutes after the hour. Until then, the last analysis is held for the fine detail, the current readings make the Mesonet grid, the average station change since that hour sets the far-from-station level, and the result is averaged with a similar estimate from the 15-minute RTMA Rapid Update. These frames are recalculated once the next hourly analysis arrives.</li>
     <li><b>Updates.</b> There is one frame every 5 minutes for the past 24 hours. The page is rebuilt automatically and can run late, so check the &ldquo;Latest obs&rdquo; time at the top.</li>
   </ol>
   <h2>How accurate is it?</h2>
@@ -73,7 +76,7 @@
     <tr><td>8 Nov to 14 Dec 2026, every hour</td><td>1.32 °F</td><td>1.38 °F</td></tr>
     <tr><td>8 to 15 Dec 2026, every 5 minutes</td><td>1.30 °F</td><td>1.30 °F</td></tr>
   </table>
-  <p>The map is built to pass close to each station reading, so agreement at a station does not show how accurate it is elsewhere. Between stations, the station correction adds little to RTMA. RTMA may already use these stations, which would make both figures look better than they are. Places far from any station, such as the mountains and north woods, are not checked by this test and may have larger errors.</p>
+  <p>The map is built to pass close to each station reading, so agreement at a station does not show how accurate it is elsewhere. Between stations, the Mesonet readings add little to RTMA. RTMA may already use these stations, which would make both figures look better than they are. Places far from any station, such as the mountains and north woods, are not checked by this test and may have larger errors.</p>
   <p>For official station data, visit the Maine Mesonet. For forecasts and warnings, visit <a href="https://www.weather.gov/" target="_blank" rel="noopener">weather.gov</a>.</p>
   <p><a href="#app" id="lnkTop">Back to the map &uarr;</a></p>
 </section>

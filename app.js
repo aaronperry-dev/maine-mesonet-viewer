@@ -195,7 +195,7 @@ function popup(sid) {
 function label(meta) {
   const t = new Date(meta.time);
   let text = `${fmt(t, { weekday: 'short' })} ${clock(t)} ET · ${meta.time.slice(11, 16)}Z`;
-  text += ` · statewide offset ${signed(meta.shift)}°`;
+  text += ` · far-field offset ${signed(meta.shift)}°`;
   if (meta.held) text += ` · RTMA held from ${meta.rtma_time.slice(11, 16)}Z`;
   if (meta.ru_time) text += ` + Rapid Update ${meta.ru_time.slice(11, 16)}Z`;
   return text;
@@ -286,7 +286,7 @@ function about() {
   const skill = Object.entries((S.man && S.man.skill_mae_f) || {}).map(([k, v]) => `<tr><td>${k}</td><td>${v.toFixed(2)} °F</td></tr>`).join('');
   $('#about').innerHTML = `<b>Sources and method</b>
     <p>5-minute temperatures from the <a href="https://mco.umaine.edu/mesonet/" target="_blank" rel="noopener">Maine Mesonet</a> and hourly NOAA RTMA 2.5 km analyses.
-    <b>Best estimate</b> is RTMA plus a station-minus-RTMA difference grid: 60% of the average difference statewide, plus each station&rsquo;s remaining difference near it. Frames newer than the latest RTMA hold it, add the average station temperature change since then, and average that with the newer 15-minute RTMA Rapid Update.</p>
+    <b>Best estimate</b>: the station readings are interpolated to the 2.5 km grid, that grid is subtracted from RTMA, and the fine RTMA detail in the difference is added back to it. Far from stations it moves toward RTMA plus 60% of the average station difference. Frames newer than the latest RTMA hold it for the detail, use the current readings, and average the result with the newer 15-minute RTMA Rapid Update.</p>
     <p>Mean error at a station left out of the analysis, past 24 hours:</p><table>${skill}</table>
     <p>Experimental. Not an official analysis; not for safety decisions.</p>`;
 }
