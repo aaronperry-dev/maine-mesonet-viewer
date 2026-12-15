@@ -7,7 +7,7 @@ station temperature change since that hour is added.
 
     python build.py --out site/data
 """
-import argparse, gzip, json, re, sys, time, urllib.error, urllib.request
+import argparse, gzip, json, math, re, sys, time, urllib.error, urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -26,11 +26,9 @@ UTC = timezone.utc
 STEP = timedelta(minutes=5)
 HOURS = 24
 MAX_INNOV = 8.0                                  # degC, gross-error check against RTMA
-F_STEP = 0.5                                     # degF per byte code
+F_STEP = 0.25                                    # finest degF per byte code
 SHARE = 0.6                                      # of the mean Mesonet-minus-RTMA offset (chosen by test, README)
 BBOX = (-71.35, -66.75, 42.90, 47.60)            # RTMA subset: west, east, south, north
-# display grid: regular lat/lon, cell centres, north to south
-LAT0, LON0, DD, NY, NX = 47.50, -71.125, 0.025, 182, 170
 HERE = Path(__file__).resolve().parent
 
 
@@ -201,7 +199,7 @@ def mesonet_shift(obs, rtma_stn, obs_then=None):
     return mesonet_shift(obs_then, rtma_stn) + (change.mean() if change.size else 0.0)
 
 
-# ---------------------------------------------------------------- display grid
+# ---------------------------------------------------------------- native grid
 def inside(rings, lon, lat):
     """Even-odd point-in-polygon for many points at once."""
     result = np.zeros(lon.shape, bool)
@@ -217,20 +215,35 @@ def inside(rings, lon, lat):
     return result
 
 
+def lcc_constants(p):
+    """Spherical, tangent Lambert conformal: what the page needs to find the cell under a pixel (km)."""
+    phi1 = math.radians(p["lat_1"])
+    n = math.sin(phi1)
+    rf = p["a"] / 1000 * math.cos(phi1) * math.tan(math.pi / 4 + phi1 / 2) ** n / n
+    rho0 = rf / math.tan(math.pi / 4 + math.radians(p["lat_0"]) / 2) ** n
+    return {"n": n, "rf": rf, "rho0": rho0, "lon0": (p["lon_0"] + 180) % 360 - 180}
+
+
 class Geometry:
+    """RTMA's own cells inside Maine. Nothing is resampled."""
+
     def __init__(self, stations, cache):
         g = np.load(cache / "grid.npz")
         self.x, self.y = g["x"], g["y"]
-        proj = pyproj.Proj(json.loads(str(g["proj"])))
-        lon, lat = np.meshgrid(LON0 + DD * np.arange(NX), LAT0 - DD * np.arange(NY))
-        self.mask = inside(json.loads((HERE / "maine.json").read_text()), lon, lat)
-        px, py = proj(lon[self.mask], lat[self.mask])
-        self.cells = np.column_stack([px, py]) / 1000
+        params = json.loads(str(g["proj"]))
+        proj = pyproj.Proj(params)
+        gx, gy = np.meshgrid(self.x, self.y)
+        lon, lat = proj(gx * 1000, gy * 1000, inverse=True)
+        inmaine = inside(json.loads((HERE / "maine.json").read_text()), lon, lat)
+        self.cj, self.ci = np.nonzero(inmaine)           # row, column of every Maine cell
+        j0, j1, i0, i1 = self.cj.min(), self.cj.max() + 1, self.ci.min(), self.ci.max() + 1
+        self.mask = inmaine[j0:j1, i0:i1]                # rows run south to north
+        self.cells = np.column_stack([self.x[self.ci], self.y[self.cj]])
         sx, sy = proj([s["lon"] for s in stations], [s["lat"] for s in stations])
         self.stn = np.column_stack([sx, sy]) / 1000
-        # nearest native cell for each display cell
-        self.ci = np.rint((self.cells[:, 0] - self.x[0]) / (self.x[1] - self.x[0])).astype(int)
-        self.cj = np.rint((self.cells[:, 1] - self.y[0]) / (self.y[1] - self.y[0])).astype(int)
+        self.grid = {"x0": float(self.x[i0]), "y0": float(self.y[j0]),
+                     "dx": float(self.x[1] - self.x[0]), "dy": float(self.y[1] - self.y[0]),
+                     "nx": int(i1 - i0), "ny": int(j1 - j0), **lcc_constants(params)}
         self.kappa = koch_kappa(self.stn)
 
     def at_stations(self, field):
@@ -251,15 +264,17 @@ to_f = lambda c: np.asarray(c) * 1.8 + 32
 
 
 def encode(mask, planes):
-    """Three uint8 planes (fine, coarse, RTMA); 0 = outside Maine."""
+    """Three uint8 planes (fine, coarse, RTMA); 0 = outside Maine. -> (offset, step, gzip bytes)"""
     values = [to_f(p) for p in planes]
     offset = float(np.floor(min(v.min() for v in values)))
+    span = max(v.max() for v in values) - offset
+    step = max(F_STEP, math.ceil(span / 253 * 1000) / 1000)          # widen rather than clip
     blob = b""
     for v in values:
         grid = np.zeros(mask.shape, np.uint8)
-        grid[mask] = np.clip(np.rint((v - offset) / F_STEP) + 1, 1, 255)
+        grid[mask] = np.rint((v - offset) / step) + 1
         blob += grid.tobytes()
-    return offset, gzip.compress(blob, 6, mtime=0)
+    return offset, step, gzip.compress(blob, 6, mtime=0)
 
 
 def build(out, cache, now=None):
@@ -311,7 +326,7 @@ def build(out, cache, now=None):
             rtma = field[geo.cj, geo.ci]
             coarse = a @ obs[ok]
             fine = coarse + rtma - a @ rtma_stn[ok]
-            offset, blob = encode(geo.mask, [fine, coarse, rtma])
+            offset, step, blob = encode(geo.mask, [fine, coarse, rtma])
             then = None
             if held and t > newest:
                 then = np.array([s.get(f"{newest:%Y%m%d%H%M}", np.nan) for s in series])
@@ -321,7 +336,7 @@ def build(out, cache, now=None):
             written.add(name)
             num = lambda v: None if np.isnan(v) else round(float(v), 1)
             frames.append({
-                "time": f"{t:%Y-%m-%dT%H:%MZ}", "file": name, "offset": offset,
+                "time": f"{t:%Y-%m-%dT%H:%MZ}", "file": name, "offset": offset, "step": step,
                 "obs": [num(to_f(v)) if g else None for v, g in zip(obs, ok)],
                 "fine": [num(to_f(fine[c])) for c in near],
                 "rtma": [num(to_f(v)) for v in rtma_stn],
@@ -345,8 +360,7 @@ def build(out, cache, now=None):
     manifest = {
         "built": f"{datetime.now(UTC):%Y-%m-%dT%H:%MZ}",
         "version": int(time.time()),
-        "grid": {"lat0": LAT0, "lon0": LON0, "dd": DD, "nx": NX, "ny": NY},
-        "step": F_STEP,
+        "grid": geo.grid,
         "stations": [{k: s[k] for k in ("sid", "name", "lat", "lon")} for s in stations],
         "frames": frames,
         "skill_mae_f": {k: round(float(np.mean(v)), 2) for k, v in errors.items() if v},

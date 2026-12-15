@@ -14,6 +14,8 @@ A GitHub Pages map of Maine temperature every 5 minutes for the past 24 hours, o
 | RTMA difference grid | The detail RTMA adds to the station analysis |
 | RTMA | Hourly analysis, interpolated to 5 minutes |
 
+The map draws RTMA's own 2.5 km cells (no resampling), shaded in 1 °F steps of the RTMA viewer's ramp (2 °F and 5 °F under Layers). Cell values appear when zoomed in.
+
 Frames newer than the latest RTMA hold it and add the average station temperature change since that hour.
 
 ## Why this method

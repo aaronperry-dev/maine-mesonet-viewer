@@ -1,10 +1,11 @@
 /* Maine Mesonet 2.5 km temperature viewer.  Each frame is a gzip file of three uint8 planes (Mesonet 2.5 km,
- * Mesonet only, RTMA) on a regular 0.025 degree grid; 0 = outside Maine (see build.py encode()).
+ * Mesonet only, RTMA) on RTMA's own Lambert conformal cells; 0 = outside Maine (see build.py encode()).
+ * The page finds the cell under every screen pixel once per view, so changing frames is a table lookup.
  * Best estimate = RTMA + the frame's Mesonet shift.  RTMA difference = Mesonet 2.5 km - Mesonet only. */
 'use strict';
 (function () {
 const $ = (s) => document.querySelector(s);
-const S = { man: null, i: 0, playing: false, product: 'best', opacity: 0.9, cur: null, loop: 24, speed: 120, stations: true };
+const S = { man: null, i: 0, playing: false, product: 'best', opacity: 0.9, cur: null, loop: 24, speed: 120, stations: true, shade: 1, numbers: true };
 const PRODUCTS = {
   best: { title: 'Best Estimate (°F)', note: 'RTMA plus the Mesonet offset', ramp: TEMP_RAMP },
   fine: { title: 'Mesonet 2.5 km (°F)', note: 'Station analysis plus RTMA detail', ramp: TEMP_RAMP },
@@ -17,12 +18,25 @@ const rgb = (h) => [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), pa
 const pack = (c) => (0xff000000 | (c[2] << 16) | (c[1] << 8) | c[0]) >>> 0;
 const binOf = (ramp, v) => { let k = 0; while (k < ramp.levels.length && v >= ramp.levels[k]) k++; return k; };
 const colorOf = (ramp, v) => ramp.colors[binOf(ramp, v)];
+
+// Fine shading: the same ramp, with each bin's color placed at the bin's middle and blended between.
+function blend(ramp, v) {
+  const L = ramp.levels, n = ramp.colors.length;
+  const mid = (k) => (k === 0 ? L[0] - 2 : k === n - 1 ? L[L.length - 1] + 2 : (L[k - 1] + L[k]) / 2);
+  let k = 0;
+  while (k < n - 2 && v > mid(k + 1)) k++;
+  const t = Math.max(0, Math.min(1, (v - mid(k)) / (mid(k + 1) - mid(k))));
+  const a = rgb(ramp.colors[k]), b = rgb(ramp.colors[k + 1]);
+  return a.map((c, i) => Math.round(c + (b[i] - c) * t));
+}
+const stepOf = (ramp) => (ramp === DIFF_RAMP ? S.shade / 2 : S.shade);
+const shadeRGB = (ramp, v) => (S.shade === 5 ? rgb(ramp.colors[binOf(ramp, v)]) : blend(ramp, (Math.floor(v / stepOf(ramp)) + 0.5) * stepOf(ramp)));
 const fmt = (t, o) => t.toLocaleString('en-US', Object.assign({ timeZone: 'America/New_York' }, o));
 const clock = (t) => fmt(t, { hour: 'numeric', minute: '2-digit' });
 const signed = (v) => (Math.abs(v) < 0.05 ? '0.0' : `${v > 0 ? '+' : '−'}${Math.abs(v).toFixed(1)}`);
 
 // ---------------------------------------------------------------- map
-const map = L.map('map', { minZoom: 5, maxZoom: 11, zoomSnap: 0.25, zoomDelta: 0.5, wheelPxPerZoomLevel: 90, zoomAnimation: false, fadeAnimation: false, markerZoomAnimation: false });
+const map = L.map('map', { minZoom: 5, maxZoom: 12.5, zoomSnap: 0.25, zoomDelta: 0.5, wheelPxPerZoomLevel: 90, zoomAnimation: false, fadeAnimation: false, markerZoomAnimation: false });
 for (const [n, z] of [['base', 200], ['wx', 250], ['bnd', 300]]) { const p = map.createPane(n); p.style.zIndex = z; p.style.pointerEvents = 'none'; }
 const REGIONS = {
   maine: [[42.95, -71.15], [47.5, -66.9]], southern: [[43.0, -71.1], [44.4, -69.6]], western: [[44.1, -71.1], [45.6, -69.9]],
@@ -40,6 +54,7 @@ BM.load('basemap.json?v=__V__');
 
 const canvas = document.createElement('canvas');
 canvas.style.position = 'absolute';
+canvas.style.imageRendering = 'pixelated';
 map.getPane('wx').appendChild(canvas);
 
 // ---------------------------------------------------------------- frame data
@@ -57,11 +72,25 @@ async function frame(meta) {
   return { meta, planes: new Uint8Array(await new Response(stream).arrayBuffer()) };
 }
 
+// ---------------------------------------------------------------- grid
+const RAD = Math.PI / 180;
+function project(lat, lon) {          // km, same constants as build.py lcc_constants()
+  const g = S.man.grid, rho = g.rf / Math.tan(Math.PI / 4 + (lat * RAD) / 2) ** g.n, th = g.n * (lon - g.lon0) * RAD;
+  return [rho * Math.sin(th), g.rho0 - rho * Math.cos(th)];
+}
+function unproject(x, y) {
+  const g = S.man.grid, dy = g.rho0 - y, rho = Math.hypot(x, dy);
+  return [(2 * Math.atan((g.rf / rho) ** (1 / g.n)) - Math.PI / 2) / RAD, g.lon0 + Math.atan2(x, dy) / g.n / RAD];
+}
+function cellAt(lat, lon) {
+  const g = S.man.grid, [x, y] = project(lat, lon), i = Math.round((x - g.x0) / g.dx), j = Math.round((y - g.y0) / g.dy);
+  return i >= 0 && i < g.nx && j >= 0 && j < g.ny ? j * g.nx + i : -1;
+}
 // value of the product at grid cell k in deg F, or null outside Maine
 function cellValue(f, k, product = S.product) {
   const g = S.man.grid, n = g.nx * g.ny, d = f.planes;
-  if (!d[k]) return null;
-  const at = (p) => f.meta.offset + (d[p * n + k] - 1) * S.man.step;
+  if (k < 0 || !d[k]) return null;
+  const at = (p) => f.meta.offset + (d[p * n + k] - 1) * f.meta.step;
   if (product === 'fine') return at(0);
   if (product === 'coarse') return at(1);
   if (product === 'diff') return at(0) - at(1);
@@ -69,27 +98,74 @@ function cellValue(f, k, product = S.product) {
 }
 
 // ---------------------------------------------------------------- drawing
+let pix = null;          // cell index under every screen pixel, rebuilt only when the map moves
+function lookup(w, h) {
+  const c = map.getCenter(), key = [w, h, map.getZoom(), c.lat, c.lng].join();
+  if (pix && pix.key === key) return pix;
+  const g = S.man.grid, idx = new Int32Array(w * h).fill(-1);
+  const sin = new Float64Array(w), cos = new Float64Array(w);          // longitude depends on the column only
+  for (let x = 0; x < w; x++) {
+    const th = g.n * (map.containerPointToLatLng([x + 0.5, 0]).lng - g.lon0) * RAD;
+    sin[x] = Math.sin(th); cos[x] = Math.cos(th);
+  }
+  for (let y = 0, p = 0; y < h; y++) {
+    const rho = g.rf / Math.tan(Math.PI / 4 + (map.containerPointToLatLng([0, y + 0.5]).lat * RAD) / 2) ** g.n;
+    for (let x = 0; x < w; x++, p++) {
+      const i = Math.round((rho * sin[x] - g.x0) / g.dx), j = Math.round((g.rho0 - rho * cos[x] - g.y0) / g.dy);
+      if (i >= 0 && i < g.nx && j >= 0 && j < g.ny) idx[p] = j * g.nx + i;
+    }
+  }
+  canvas.width = w; canvas.height = h;
+  pix = { key, idx, img: canvas.getContext('2d').createImageData(w, h) };
+  return pix;
+}
 function draw() {
   const size = map.getSize(), w = size.x, h = size.y;
-  canvas.width = w; canvas.height = h;
   L.DomUtil.setPosition(canvas, map.containerPointToLayerPoint([0, 0]));
   canvas.style.opacity = S.opacity;
   const f = S.cur;
   if (!f) return;
-  const g = S.man.grid, ctx = canvas.getContext('2d'), img = ctx.createImageData(w, h), out = new Uint32Array(img.data.buffer);
-  const ramp = PRODUCTS[S.product].ramp, colors = ramp.colors.map((c) => pack(rgb(c)));
-  // one color per cell, then columns depend only on longitude and rows only on latitude
-  const cell = new Uint32Array(g.nx * g.ny);
-  for (let k = 0; k < cell.length; k++) { const v = cellValue(f, k); if (v !== null) cell[k] = colors[binOf(ramp, v)]; }
-  const cols = Int32Array.from({ length: w }, (_, x) => { const i = Math.round((map.containerPointToLatLng([x, 0]).lng - g.lon0) / g.dd); return i >= 0 && i < g.nx ? i : -1; });
-  for (let y = 0; y < h; y++) {
-    const j = Math.round((g.lat0 - map.containerPointToLatLng([0, y]).lat) / g.dd);
-    if (j < 0 || j >= g.ny) continue;
-    for (let x = 0; x < w; x++) if (cols[x] >= 0) out[y * w + x] = cell[j * g.nx + cols[x]];
+  const g = S.man.grid, { idx, img } = lookup(w, h), ctx = canvas.getContext('2d'), out = new Uint32Array(img.data.buffer);
+  const ramp = PRODUCTS[S.product].ramp, colors = new Map(), cell = new Uint32Array(g.nx * g.ny);
+  let lo = Infinity, hi = -Infinity;
+  for (let k = 0; k < cell.length; k++) {
+    const v = cellValue(f, k);
+    if (v === null) continue;
+    if (v < lo) lo = v;
+    if (v > hi) hi = v;
+    const q = S.shade === 5 ? binOf(ramp, v) : Math.floor(v / stepOf(ramp));
+    let c = colors.get(q);
+    if (c === undefined) colors.set(q, (c = pack(shadeRGB(ramp, v))));
+    cell[k] = c;
   }
+  for (let p = 0; p < out.length; p++) out[p] = idx[p] < 0 ? 0 : cell[idx[p]];
   ctx.putImageData(img, 0, 0);
+  if (S.numbers) numbers(ctx, f);
+  legend(lo, hi);
 }
 map.on('moveend resize zoomend', draw);
+
+let centers = null;          // lat, lon of every cell, made once
+function numbers(ctx, f) {
+  const g = S.man.grid;
+  const px = (g.dx * 1000) / ((40075016.7 * Math.cos(map.getCenter().lat * RAD)) / (256 * 2 ** map.getZoom()));          // cell width on screen
+  if (px < 26) return;
+  if (!centers) {
+    centers = new Float64Array(2 * g.nx * g.ny);
+    for (let k = 0; k < g.nx * g.ny; k++) centers.set(unproject(g.x0 + (k % g.nx) * g.dx, g.y0 + Math.floor(k / g.nx) * g.dy), 2 * k);
+  }
+  const b = map.getBounds(), digits = px >= 42 ? 1 : 0;
+  ctx.font = `600 ${px >= 42 ? 12 : 11}px system-ui, sans-serif`;
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.lineJoin = 'round';
+  ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(255,255,255,.85)'; ctx.fillStyle = '#111';
+  for (let k = 0; k < g.nx * g.ny; k++) {
+    const lat = centers[2 * k], lon = centers[2 * k + 1];
+    if (!f.planes[k] || lat < b.getSouth() || lat > b.getNorth() || lon < b.getWest() || lon > b.getEast()) continue;
+    const at = map.latLngToContainerPoint([lat, lon]), text = cellValue(f, k).toFixed(digits);
+    ctx.strokeText(text, at.x, at.y);
+    ctx.fillText(text, at.x, at.y);
+  }
+}
 
 // ---------------------------------------------------------------- stations
 const markers = new Map();
@@ -187,6 +263,7 @@ async function refresh() {
     const atEnd = !S.man || S.i === S.man.frames.length - 1, here = S.man && S.man.frames[S.i].time;
     if (S.man && man.version !== S.man.version) packed.clear();          // late obs can change any frame
     S.man = man;
+    pix = null; centers = null;
     $('#rngTime').max = man.frames.length - 1;
     stationList(); status(); about();
     const j = man.frames.findIndex((f) => f.time === here);
@@ -195,24 +272,27 @@ async function refresh() {
 }
 
 // ---------------------------------------------------------------- legend, hover, sources
-function legend() {
+let legendKey = '';
+function legend(lo, hi) {          // spans the values on screen, so each shade can be read
   const p = PRODUCTS[S.product], diff = p.ramp === DIFF_RAMP;
-  const [from, to] = diff ? [-12, 12] : [-20, 95];
-  const first = binOf(p.ramp, from), last = binOf(p.ramp, to);
-  const bins = p.ramp.colors.slice(first, last + 1).map((c, n) => {
-    const lower = p.ramp.levels[first + n - 1];
-    const show = diff ? [-10, -6, -3, -1, 1, 3, 6, 10].includes(lower) : lower % 20 === 0;
-    return `<i><b style="background:${c}"></b>${show ? lower : ''}</i>`;
-  }).join('');
-  $('#legend').innerHTML = `<b class="t">${p.title}</b><div class="bins">${bins}</div><div class="note">${p.note}</div>`;
+  let from = -10, to = 10;
+  if (!diff && lo !== undefined) {
+    from = Math.floor((lo - 1) / 5) * 5; to = Math.ceil((hi + 1) / 5) * 5;
+    while (to - from < 20) { from -= 5; if (to - from < 20) to += 5; }
+  }
+  const key = [S.product, S.shade, from, to].join();
+  if (key === legendKey) return;
+  legendKey = key;
+  const step = S.shade === 5 ? (diff ? 0.5 : 1) : stepOf(p.ramp);
+  let bar = '', ticks = '';
+  for (let v = from; v < to; v += step) bar += `<i style="background:rgb(${shadeRGB(p.ramp, v + step / 2)})"></i>`;
+  const every = to - from > 45 ? 10 : 5;
+  for (let v = diff ? from : Math.ceil(from / every) * every; v <= to; v += every) ticks += `<span style="left:${((v - from) / (to - from)) * 100}%">${v}</span>`;
+  $('#legend').innerHTML = `<b class="t">${p.title}</b><div class="bar">${bar}</div><div class="ticks">${ticks}</div><div class="note">${p.note}</div>`;
 }
 function hover(e) {
   const tip = $('#tip'), f = S.cur;
-  let v = null;
-  if (f) {
-    const g = S.man.grid, i = Math.round((e.latlng.lng - g.lon0) / g.dd), j = Math.round((g.lat0 - e.latlng.lat) / g.dd);
-    if (i >= 0 && i < g.nx && j >= 0 && j < g.ny) v = cellValue(f, j * g.nx + i);
-  }
+  const v = f ? cellValue(f, cellAt(e.latlng.lat, e.latlng.lng)) : null;
   if (v === null) { tip.hidden = true; return; }
   tip.textContent = `${S.product === 'diff' ? signed(v) : v.toFixed(1)} °F`;
   tip.hidden = false;
@@ -294,6 +374,8 @@ document.addEventListener('keydown', (e) => {
   if (e.key === ' ') { play(!S.playing); e.preventDefault(); }
 }, true);
 $('#rngOpacity').oninput = (e) => { S.opacity = e.target.value / 100; canvas.style.opacity = S.opacity; };
+$('#chkNumbers').onchange = (e) => { S.numbers = e.target.checked; draw(); };
+$('#selShade').onchange = (e) => { S.shade = +e.target.value; draw(); };
 $('#chkStations').onchange = (e) => { S.stations = e.target.checked; if (S.man) drawStations(); };
 for (const c of document.querySelectorAll('[data-bm]')) c.onchange = () => BM.set({ [c.dataset.bm]: c.checked });
 $('#btnTheme').onclick = () => { const dark = document.body.classList.toggle('dark'); $('#btnTheme').textContent = dark ? 'Light' : 'Dark'; BM.set({ theme: dark ? 'dark' : 'light' }); };
