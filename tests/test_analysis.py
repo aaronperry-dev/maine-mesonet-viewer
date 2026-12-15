@@ -86,7 +86,8 @@ def test_gif_encoder_round_trips(tmp_path):
     if not shutil.which("node"):
         import pytest
         pytest.skip("node is not installed")
-    from PIL import Image
+    pytest = __import__("pytest")
+    Image = pytest.importorskip("PIL.Image")
     out = tmp_path / "t.gif"
     js = """
 const {GifWriter, Palette} = require('./gif.js');

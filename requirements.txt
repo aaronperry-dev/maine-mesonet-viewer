@@ -2,3 +2,4 @@ numpy
 pygrib
 pyproj
 pytest
+pillow
