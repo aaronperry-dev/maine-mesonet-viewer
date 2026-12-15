@@ -25,6 +25,8 @@ UTC = timezone.utc
 STEP = timedelta(minutes=5)
 HOURS = 24
 MAX_INNOV = 8.0                                  # degC, gross-error check against RTMA
+MATCH_KM = 30.0           # reach of each station's own correction (Gaussian length)
+MATCH_NOISE = 0.05        # small observation noise, so the grid passes close to the readings
 F_STEP = 0.25                                    # finest degF per byte code
 SHARE = 0.6                                      # of the mean Mesonet-minus-RTMA offset (chosen by test, README)
 RU_SHARE = 0.5                                   # the same, against the Rapid Update
@@ -226,6 +228,26 @@ def mesonet_shift(obs, rtma_stn, obs_then=None, share=SHARE):
     return mesonet_shift(obs_then, rtma_stn, share=share) + (change.mean() if change.size else 0.0)
 
 
+# ---------------------------------------------------------------- difference grid
+def station_weights(targets, stations):
+    """Gaussian optimum-interpolation weights W (positions in km): field at targets = W @ station values."""
+    gauss = lambda a, b: np.exp(-((a[:, None] - b[None]) ** 2).sum(-1) / MATCH_KM ** 2)
+    noise = MATCH_NOISE * np.eye(len(stations))
+    return np.linalg.solve(gauss(stations, stations) + noise, gauss(stations, targets)).T
+
+
+def difference(targets, stations, obs, base_stn, shift, use):
+    """The difference grid (degC) added to RTMA at the target points.
+
+    Each usable station differs from RTMA by (ob - RTMA). The statewide part of that is
+    shift; what a station still differs by after it is spread around that station, so the
+    grid comes close to the reading there and falls back to shift far from any station.
+    """
+    if not use.any():
+        return np.full(len(targets), float(shift))
+    return shift + station_weights(targets, stations[use]) @ (obs[use] - base_stn[use] - shift)
+
+
 # ---------------------------------------------------------------- native grid
 def inside(rings, lon, lat):
     """Even-odd point-in-polygon for many points at once."""
@@ -267,6 +289,7 @@ class Geometry:
         self.mask = inmaine[j0:j1, i0:i1]                # rows run south to north
         sx, sy = proj([s["lon"] for s in stations], [s["lat"] for s in stations])
         self.stn = np.column_stack([sx, sy]) / 1000
+        self.cells = np.column_stack([self.x[self.ci], self.y[self.cj]])   # km
         self.grid = {"x0": float(self.x[i0]), "y0": float(self.y[j0]),
                      "dx": float(self.x[1] - self.x[0]), "dy": float(self.y[1] - self.y[0]),
                      "nx": int(i1 - i0), "ny": int(j1 - j0), **lcc_constants(params)}
@@ -354,7 +377,8 @@ def build(out, cache, now=None):
                 shift = (shift + mesonet_shift(obs, ru_stn, ru_then, share=RU_SHARE)) / 2
                 base = (base + ru_field[geo.cj, geo.ci]) / 2
                 base_stn = (rtma_stn + ru_stn) / 2
-            offset, step, blob = encode(geo.mask, [base + shift])
+            grid_diff = difference(geo.cells, geo.stn, obs, base_stn, shift, ok)
+            offset, step, blob = encode(geo.mask, [base + grid_diff])
             name = f"f_{key}.bin.gz"
             (out / name).write_bytes(blob)
             written.add(name)
@@ -364,14 +388,15 @@ def build(out, cache, now=None):
                 "obs": [num(to_f(v)) if g else None for v, g in zip(obs, ok)],
                 "shift": round(float(shift) * 1.8, 2),             # degF
                 "rtma_time": f"{newest:%Y-%m-%dT%H:%MZ}", "held": bool(held),
-                "best": [num(to_f(v + shift)) for v in base_stn],
+                "best": [num(to_f(v)) for v in base_stn + difference(geo.stn, geo.stn, obs, base_stn, shift, ok)],
                 "ru_time": f"{ru_used:%Y-%m-%dT%H:%MZ}" if ru_used else None,
             })
             if t in fields:                                # skill, at real analysis times only
                 for k in np.flatnonzero(ok):             # same rule as the map, without station k
                     use = ok.copy()
                     use[k] = False
-                    guess = rtma_stn[k] + mesonet_shift(obs[use], rtma_stn[use], None if then is None else then[use])
+                    part = mesonet_shift(obs[use], rtma_stn[use], None if then is None else then[use])
+                    guess = rtma_stn[k] + difference(geo.stn[k:k + 1], geo.stn, obs, rtma_stn, part, use)[0]
                     errors["Best estimate"].append(abs(guess - obs[k]) * 1.8)
                 errors["Raw RTMA"] += list(np.abs(rtma_stn[ok] - obs[ok]) * 1.8)
         t += STEP

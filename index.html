@@ -60,9 +60,9 @@
   <ol>
     <li><b>Station readings.</b> 5-minute air temperatures from the <span id="nStations"></span> <a href="https://mco.umaine.edu/mesonet/" target="_blank" rel="noopener">Maine Mesonet</a> stations, read from the data files behind the public Mesonet web page. A reading more than 14 °F from the NOAA analysis is treated as bad and left out.</li>
     <li><b>Background grid.</b> NOAA's Real-Time Mesoscale Analysis (RTMA), an hourly temperature analysis on a 2.5 km grid. The map draws those grid cells and blends between hours to fill the 5-minute steps.</li>
-    <li><b>Station correction.</b> At each station, RTMA is subtracted from the reading. 60% of the average of those differences is added to every cell:
-      <p class="formula">T = RTMA + 0.6 &times; average(station &minus; RTMA)</p>
-      The same adjustment applies statewide, so the map will not exactly match each station reading. At least three stations must be reporting.</li>
+    <li><b>Difference grid.</b> At each station, RTMA is subtracted from the reading. Those differences are turned into a 2.5 km grid and added to RTMA cell by cell:
+      <p class="formula">T = RTMA + difference grid</p>
+      The grid has two parts. 60% of the average difference applies statewide. What each station still differs by is then spread around it, fading over roughly 20 to 30 miles. The map therefore comes close to each station reading, and far from any station it keeps only the statewide part. At least three stations must be reporting.</li>
     <li><b>Newest frames.</b> Hourly RTMA arrives about 50 minutes after the hour. Until then, the last analysis is held, the average temperature change at the stations since that hour is added, and the result is averaged with a similar estimate from the 15-minute RTMA Rapid Update. These frames are recalculated once the next hourly analysis arrives.</li>
     <li><b>Updates.</b> There is one frame every 5 minutes for the past 24 hours. The page is rebuilt automatically and can run late, so check the &ldquo;Latest obs&rdquo; time at the top.</li>
   </ol>
@@ -70,10 +70,10 @@
   <p>Each station was left out in turn and the estimate at its location compared with what it measured. Mean absolute error:</p>
   <table>
     <tr><th>Test</th><th>This product</th><th>RTMA alone</th></tr>
-    <tr><td>8 Nov to 14 Dec 2026, every 7 hours</td><td>1.33 °F</td><td>1.39 °F</td></tr>
+    <tr><td>8 Nov to 14 Dec 2026, every hour</td><td>1.32 °F</td><td>1.38 °F</td></tr>
     <tr><td>8 to 15 Dec 2026, every 5 minutes</td><td>1.30 °F</td><td>1.30 °F</td></tr>
   </table>
-  <p>The station correction adds only a little to RTMA. RTMA may already use these stations, which would make both figures look better than they are. Places far from any station, such as the mountains and north woods, are not checked by this test and may have larger errors.</p>
+  <p>The map is built to pass close to each station reading, so agreement at a station does not show how accurate it is elsewhere. Between stations, the station correction adds little to RTMA. RTMA may already use these stations, which would make both figures look better than they are. Places far from any station, such as the mountains and north woods, are not checked by this test and may have larger errors.</p>
   <p>For official station data, visit the Maine Mesonet. For forecasts and warnings, visit <a href="https://www.weather.gov/" target="_blank" rel="noopener">weather.gov</a>.</p>
   <p><a href="#app" id="lnkTop">Back to the map &uarr;</a></p>
 </section>

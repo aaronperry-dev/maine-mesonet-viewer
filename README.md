@@ -10,7 +10,9 @@ A GitHub Pages map of Maine temperature every 5 minutes for the past 24 hours, o
 
 One product, the **best estimate**, on RTMA's own 2.5 km cells:
 
-`T = RTMA + 0.6 x mean(station ob - RTMA at the station)`
+`T = RTMA + difference grid`
+
+At each station, `difference = station ob - RTMA`. The grid is 60% of the mean difference everywhere, plus what each station still differs by, spread around it by Gaussian optimum interpolation (length 30 km, noise 0.05). It passes close to each reading and falls back to the statewide part far from any station.
 
 RTMA is interpolated between its hourly analyses. Frames newer than the latest one hold it, add the average station temperature change since that hour, and average the result with the same estimate from the newer 15-minute RTMA Rapid Update (offset share 0.5).
 
@@ -18,11 +20,22 @@ Colors are 1 °F steps of the RTMA viewer's ramp (2 °F and 5 °F under Layers).
 
 ## Why this method
 
-Leave-one-station-out, 1 Sep to 14 Dec 2026, sampled every 7 hours (MAE, °F). Settings were chosen on data before 8 Nov and scored after it.
+Leave-one-station-out, every hour, 8 Nov to 14 Dec 2026 (MAE, °F):
+
+| Difference grid | Station left out | At the stations |
+| --- | --- | --- |
+| Statewide offset + 30 km station part (used) | 1.32 | 0.06 |
+| Statewide offset only | 1.32 | 1.21 |
+| Original Barnes Mesonet downscaling | 1.95 | 0.57 |
+| RTMA alone | 1.38 | |
+
+"At the stations" includes the station in its own analysis, so it shows how closely the map follows the readings, not accuracy. With 5-minute data, 8 to 15 Dec 2026, the left-out error was 1.30 for finished frames and 1.55 for the newest frames. Reaches of 40 km or more raised the error.
+
+Earlier tests, every 7 hours, 1 Sep to 14 Dec 2026 (settings chosen before 8 Nov):
 
 | Method | Scored period | Whole period |
 | --- | --- | --- |
-| RTMA + 60% mean offset (used) | 1.33 | 1.28 |
+| RTMA + 60% mean offset | 1.33 | 1.28 |
 | RTMA + optimal interpolation | 1.33 | 1.28 |
 | RTMA alone | 1.39 | 1.36 |
 | Mesonet 2.5 km, Barnes x9 smoothing | 1.46 | 1.41 |
