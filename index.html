@@ -58,11 +58,11 @@
 <div id="gif" hidden role="dialog" aria-modal="true" aria-labelledby="gifTitle">
   <div class="box">
     <h2 id="gifTitle">Save an animated GIF</h2>
-    <p class="hint">Saves the map as it is on screen now: the same area, layers, colors and station values. Every temperature keeps one exact color for the whole animation.</p>
+    <p class="hint">Saves an animated map framed on Maine, whatever the screen shows now. It uses the layers and station values you have turned on. Every temperature keeps one exact color for the whole animation.</p>
     <div class="opts">
       <label>Period <select id="gifHours"><option value="3">Last 3 h</option><option value="6">Last 6 h</option><option value="12">Last 12 h</option><option value="24">Last 24 h</option></select></label>
       <label>Time step <select id="gifStep"><option value="5">5 min</option><option value="10">10 min</option><option value="15">15 min</option><option value="30">30 min</option><option value="60">1 h</option></select></label>
-      <label>Width <select id="gifWidth"><option value="480">Small, 480 px</option><option value="640">Medium, 640 px</option><option value="800">Large, 800 px</option><option value="1000">Largest, 1000 px</option></select></label>
+      <label>Width <select id="gifWidth"><option value="400">Small, 400 px wide</option><option value="520" selected>Medium, 520 px wide</option><option value="640">Large, 640 px wide</option><option value="800">Largest, 800 px wide</option></select></label>
       <label>Speed <select id="gifSpeed"><option value="15">Slow</option><option value="10">Normal</option><option value="6">Fast</option></select></label>
     </div>
     <p id="gifInfo" class="hint"></p>

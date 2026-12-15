@@ -23,7 +23,7 @@ Colors are 1 °F steps of the RTMA viewer's ramp (2 °F and 5 °F under Layers).
 
 ## Saving an animated GIF
 
-The **GIF** button saves the map as it looks on screen (same area, layers, color steps and station values) as an animated GIF. Choose the period (3 to 24 h), the time step (5 min to 1 h), the width (480 to 1000 px) and the speed. Everything is made in the browser; nothing is uploaded.
+The **GIF** button saves an animated GIF framed on Maine: the box is just outside the state, whatever the screen shows, so the picture is taller than wide. It follows the layers, color steps and station values you have turned on. Choose the period (3 to 24 h), the time step (5 min to 1 h), the width (400 to 800 px) and the speed. Everything is made in the browser; nothing is uploaded.
 
 How it keeps files small without softening the picture:
 
@@ -33,7 +33,7 @@ How it keeps files small without softening the picture:
 - Identical frames are merged into a longer pause.
 - The legend covers the range in the loop (rounded out to 10 °F), so its colors are exact as well.
 
-Typical sizes for the last 24 h at 640 px wide: about 2 MB at 15 min steps and about 3.4 MB at 5 min steps. `gif.js` is the encoder, `gifexport.js` draws the frames.
+Sizes are measured in the notes below the build. `gif.js` is the encoder, `gifexport.js` draws the frames.
 
 ## Why this method
 

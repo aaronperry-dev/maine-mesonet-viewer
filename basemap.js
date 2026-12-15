@@ -280,11 +280,12 @@
     requestAnimationFrame(() => { queued = false; drawBase(); drawTop(); BM.drawn = (BM.drawn || 0) + 1; if (BM.onDraw) BM.onDraw(); });
   };
   // The base map and the lines and names over the data, drawn again at `scale` pixels per CSS pixel on spare canvases (for the GIF tool). The page's own canvases are untouched.
-  BM.snapshot = function (scale) {
-    const keep = [baseCv, topCv, BM.labelBoxes, BM.towns];
-    baseCv = document.createElement('canvas'); topCv = document.createElement('canvas'); forceDpr = scale;
+  // `view` stands in for the Leaflet map (getSize, getZoom, getPixelOrigin, container/layer point converters), so the picture can show any area, not only the one on screen.
+  BM.snapshot = function (scale, view) {
+    const keep = [baseCv, topCv, BM.labelBoxes, BM.towns, map];
+    baseCv = document.createElement('canvas'); topCv = document.createElement('canvas'); forceDpr = scale; if (view) map = view;
     try { drawBase(); drawTop(); return { base: baseCv, top: topCv }; }
-    finally { [baseCv, topCv, BM.labelBoxes, BM.towns] = keep; forceDpr = 0; }
+    finally { [baseCv, topCv, BM.labelBoxes, BM.towns, map] = keep; forceDpr = 0; }
   };
   BM.pending = () => queued;          // a redraw is queued: the label boxes are about to change
   BM.set = function (o) { Object.assign(opt, o); BM.redraw(); };

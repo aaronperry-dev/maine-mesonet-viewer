@@ -359,7 +359,7 @@ $('#btnAbout').onclick = () => { $('#about').hidden = !$('#about').hidden; };
 // ---------------------------------------------------------------- animated GIF (gif.js and gifexport.js do the work)
 const gif = { busy: false, cancel: false, url: null, file: null };
 function gifInfo() {
-  const n = GifExport.pick(S.man.frames.length, +$('#gifHours').value, +$('#gifStep').value).length, d = GifExport.dims(map, +$('#gifWidth').value, n);
+  const n = GifExport.pick(S.man.frames.length, +$('#gifHours').value, +$('#gifStep').value).length, d = GifExport.dims(+$('#gifWidth').value, n);
   $('#gifInfo').textContent = `${n} frames, ${d.w} \u00d7 ${d.h} px. Smaller files: a longer step, a smaller width, or 2 or 5 \u00b0F color steps under Layers.`;
 }
 function gifReset() {
@@ -368,7 +368,7 @@ function gifReset() {
 }
 $('#btnGif').onclick = () => {
   if (!S.man) return;
-  play(false); map.closePopup(); gifReset();
+  play(false); gifReset();
   const hours = [3, 6, 12, 24].includes(S.loop) ? S.loop : 24;
   $('#gifHours').value = hours; $('#gifStep').value = $('#gifStep').value || 15;
   $('#gif').hidden = false; gifInfo();
@@ -384,7 +384,7 @@ $('#gifGo').onclick = async () => {
   try {
     const delay = +$('#gifSpeed').value;
     const res = await GifExport.run({ hours: +$('#gifHours').value, step: +$('#gifStep').value, width: +$('#gifWidth').value, delay, hold: 150 },
-      { map, BM, S, ramp: TEMP_RAMP, shadeRGB, frame },
+      { BM, S, ramp: TEMP_RAMP, shadeRGB, frame },
       (msg, frac) => { $('#gifMsg').textContent = msg; $('#gifProg').value = frac; }, () => gif.cancel);
     if (res) {
       const last = new Date(S.man.frames[S.man.frames.length - 1].time);

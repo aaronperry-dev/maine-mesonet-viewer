@@ -1,5 +1,6 @@
-/* "Save GIF": renders the map as it is on screen, frame by frame, and encodes it with gif.js.
- * The map, layers, theme and color steps are whatever the page is showing. It draws at its own size (not a screenshot), so the text is sharp. */
+/* "Save GIF": renders the map frame by frame and encodes it with gif.js.
+ * The picture is always framed on Maine (a box just outside the state), whatever the screen shows. Layers, theme and color steps follow the page.
+ * It draws at its own size (not a screenshot), so the text is sharp. */
 'use strict';
 window.GifExport = (function () {
 const { GifWriter, Palette, medianCut } = window.Gif;
@@ -21,7 +22,22 @@ function pick(total, hours, stepMin) {
   for (let i = last; i >= first; i -= Math.max(1, Math.round(stepMin / 5))) out.unshift(i);
   return out;
 }
-/** layout in output pixels for the current map */
+// The frame: Maine's extent (43.06-47.46 N, 71.08-66.95 W) plus a little room, so station labels at the edge stay whole.
+const BOX = { s: 42.94, n: 47.58, w: -71.28, e: -66.75 };
+const CSS_W = 480;                                   // the map is laid out as if 480 CSS px wide, then scaled to the chosen width
+const merc = (lat) => (1 - Math.log(Math.tan(lat * RAD) + 1 / Math.cos(lat * RAD)) / Math.PI) / 2;
+/** a stand-in for the Leaflet map that shows BOX (Web Mercator); the height follows from Maine's shape */
+function makeView() {
+  const S = CSS_W * 360 / (BOX.e - BOX.w), x0 = S * (BOX.w + 180) / 360, y0 = S * merc(BOX.n);
+  const size = { x: CSS_W, y: Math.round(S * merc(BOX.s) - y0) }, id = (p) => ({ x: p.x !== undefined ? p.x : p[0], y: p.y !== undefined ? p.y : p[1] });
+  return {
+    getSize: () => size, getZoom: () => Math.log2(S / 256), getPixelOrigin: () => ({ x: x0, y: y0 }),
+    containerPointToLayerPoint: id, layerPointToContainerPoint: id,
+    containerPointToLatLng(p) { p = id(p); return { lng: (x0 + p.x) / S * 360 - 180, lat: Math.atan(Math.sinh(Math.PI * (1 - 2 * (y0 + p.y) / S))) / RAD }; },
+    latLngToContainerPoint(q) { const lat = q.lat !== undefined ? q.lat : q[0], lng = q.lng !== undefined ? q.lng : q[1]; return { x: S * (lng + 180) / 360 - x0, y: S * merc(lat) - y0 }; },
+  };
+}
+/** layout in output pixels */
 function layout(map, width) {
   const size = map.getSize(), s = width / size.x, u = Math.max(0.8, width / 640);
   const W = Math.round(width), mapH = Math.round(size.y * s), pad = Math.round(10 * u);
@@ -37,13 +53,13 @@ function layout(map, width) {
   const foot = lines.length * line + Math.round(8 * u);
   return { s, u, W, mapH, pad, head, legend, foot, lines, line, H: head + mapH + legend + foot, mapY: head };
 }
-function dims(map, width, count) {
-  const L = layout(map, width);
+function dims(width, count) {
+  const L = layout(makeView(), width);
   return { w: L.W, h: L.H, frames: count };
 }
 
 async function run(opt, api, progress, cancelled) {
-  const { map, BM, S, ramp, shadeRGB, frame } = api;
+  const { BM, S, ramp, shadeRGB, frame } = api, map = makeView();
   const man = S.man, theme = document.body.classList.contains('dark') ? THEME.dark : THEME.light;
   const ids = pick(man.frames.length, opt.hours, opt.step);
   const L = layout(map, opt.width), { s, u, W, H, mapH, mapY, pad } = L;
@@ -68,7 +84,7 @@ async function run(opt, api, progress, cancelled) {
 
   // ---- 2. the map pictures, drawn at output size
   progress('Drawing the map', 0.17);
-  const snap = BM.snapshot(s);
+  const snap = BM.snapshot(s, map);
   const full = document.createElement('canvas'); full.width = W; full.height = H;
   const fx = full.getContext('2d', { willReadFrequently: true });
   fx.fillStyle = theme.bg; fx.fillRect(0, 0, W, H);
