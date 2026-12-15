@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Maine Mesonet 2.5 km Temperature</title>
+<meta name="description" content="Maine temperature on a 2.5 km grid every 5 minutes for the past 24 hours, from the Maine Mesonet and RTMA.">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="leaflet.css?v=__V__">
+<link rel="stylesheet" href="style.css?v=__V__">
+</head>
+<body>
+<header>
+  <h1>Maine Mesonet 2.5 km Temperature</h1>
+  <span id="status" aria-live="polite">Loading&hellip;</span>
+  <span class="spacer"></span>
+  <label>Product
+    <select id="selProduct">
+      <option value="best">Best estimate</option>
+      <option value="fine">Mesonet 2.5 km</option>
+      <option value="coarse">Mesonet only (stations)</option>
+      <option value="diff">RTMA difference grid</option>
+      <option value="rtma">RTMA</option>
+    </select></label>
+  <form id="frmFind" role="search"><input id="txtFind" type="search" placeholder="Town, ZIP or lat, lon" enterkeyhint="search" aria-label="Find a location"><button type="submit">Go</button><span id="findMsg" role="status"></span></form>
+  <select id="selRegion" aria-label="Zoom to a region">
+    <option value="">Zoom to region&hellip;</option><option value="maine">Maine</option><option value="southern">Southern Maine</option>
+    <option value="western">Western Mountains</option><option value="midcoast">Midcoast</option><option value="downeast">Down East</option>
+    <option value="central">Central and Penobscot</option><option value="aroostook">Aroostook</option>
+  </select>
+  <label>Opacity <input type="range" id="rngOpacity" min="30" max="100" value="90"></label>
+  <details id="layers"><summary>Layers</summary><div>
+    <b>Map</b>
+    <label><input type="checkbox" id="chkStations" checked> Station values</label>
+    <label><input type="checkbox" data-bm="states" checked> State borders</label>
+    <label><input type="checkbox" data-bm="counties" checked> Counties</label>
+    <label><input type="checkbox" data-bm="labels" checked> Place names</label>
+    <label><input type="checkbox" data-bm="shore" checked> Coastlines</label>
+    <label><input type="checkbox" data-bm="grat"> Lat/lon grid</label>
+  </div></details>
+  <button id="btnTheme" type="button">Dark</button>
+  <button id="btnAbout" type="button">Sources</button>
+</header>
+<main>
+  <div id="map" role="application" aria-label="Temperature map"></div>
+  <div id="legend"></div>
+  <div id="tip" hidden></div>
+  <aside id="about" hidden></aside>
+</main>
+<footer>
+  <button id="btnPlay" type="button">Play</button>
+  <button id="btnPrev" type="button" aria-label="Previous frame">&#9664;</button>
+  <input type="range" id="rngTime" min="0" max="0" value="0" aria-label="Frame time">
+  <button id="btnNext" type="button" aria-label="Next frame">&#9654;&#65038;</button>
+  <span id="timeLabel">&ndash;</span>
+  <select id="selLoop" aria-label="Loop length"><option value="1">1 h loop</option><option value="3">3 h loop</option><option value="6">6 h loop</option><option value="12">12 h loop</option><option value="24" selected>24 h loop</option></select>
+  <select id="selSpeed" aria-label="Loop speed"><option value="250">Slow</option><option value="120" selected>Normal</option><option value="60">Fast</option></select>
+  <span id="credit">Data compiled and map created by Aaron Perry (<a href="https://aaronperry-dev.github.io" target="_blank" rel="noopener">aaronperry-dev.github.io</a>)</span>
+</footer>
+<script src="leaflet.js?v=__V__"></script>
+<script src="basemap.js?v=__V__"></script>
+<script src="colors.js?v=__V__"></script>
+<script src="app.js?v=__V__"></script>
+</body>
+</html>

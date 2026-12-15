@@ -1,0 +1,306 @@
+/* Maine Mesonet 2.5 km temperature viewer.  Each frame is a gzip file of three uint8 planes (Mesonet 2.5 km,
+ * Mesonet only, RTMA) on a regular 0.025 degree grid; 0 = outside Maine (see build.py encode()).
+ * Best estimate = RTMA + the frame's Mesonet shift.  RTMA difference = Mesonet 2.5 km - Mesonet only. */
+'use strict';
+(function () {
+const $ = (s) => document.querySelector(s);
+const S = { man: null, i: 0, playing: false, product: 'best', opacity: 0.9, cur: null, loop: 24, speed: 120, stations: true };
+const PRODUCTS = {
+  best: { title: 'Best Estimate (°F)', note: 'RTMA plus the Mesonet offset', ramp: TEMP_RAMP },
+  fine: { title: 'Mesonet 2.5 km (°F)', note: 'Station analysis plus RTMA detail', ramp: TEMP_RAMP },
+  coarse: { title: 'Mesonet Only (°F)', note: 'Two-pass Barnes of the stations', ramp: TEMP_RAMP },
+  diff: { title: 'RTMA Difference Grid (°F)', note: 'Detail RTMA adds to the stations', ramp: DIFF_RAMP },
+  rtma: { title: 'RTMA (°F)', note: 'Hourly analysis, interpolated to 5 minutes', ramp: TEMP_RAMP },
+};
+
+const rgb = (h) => [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)];
+const pack = (c) => (0xff000000 | (c[2] << 16) | (c[1] << 8) | c[0]) >>> 0;
+const binOf = (ramp, v) => { let k = 0; while (k < ramp.levels.length && v >= ramp.levels[k]) k++; return k; };
+const colorOf = (ramp, v) => ramp.colors[binOf(ramp, v)];
+const fmt = (t, o) => t.toLocaleString('en-US', Object.assign({ timeZone: 'America/New_York' }, o));
+const clock = (t) => fmt(t, { hour: 'numeric', minute: '2-digit' });
+const signed = (v) => (Math.abs(v) < 0.05 ? '0.0' : `${v > 0 ? '+' : '−'}${Math.abs(v).toFixed(1)}`);
+
+// ---------------------------------------------------------------- map
+const map = L.map('map', { minZoom: 5, maxZoom: 11, zoomSnap: 0.25, zoomDelta: 0.5, wheelPxPerZoomLevel: 90, zoomAnimation: false, fadeAnimation: false, markerZoomAnimation: false });
+for (const [n, z] of [['base', 200], ['wx', 250], ['bnd', 300]]) { const p = map.createPane(n); p.style.zIndex = z; p.style.pointerEvents = 'none'; }
+const REGIONS = {
+  maine: [[42.95, -71.15], [47.5, -66.9]], southern: [[43.0, -71.1], [44.4, -69.6]], western: [[44.1, -71.1], [45.6, -69.9]],
+  midcoast: [[43.7, -70.1], [44.6, -68.6]], downeast: [[44.2, -68.6], [45.3, -66.9]], central: [[44.5, -69.8], [45.9, -68.0]],
+  aroostook: [[45.7, -70.1], [47.5, -67.7]],
+};
+const view = /^#(-?[\d.]+),(-?[\d.]+),([\d.]+)$/.exec(location.hash);
+if (view) map.setView([+view[1], +view[2]], +view[3]); else map.fitBounds(REGIONS.maine);
+map.setMaxBounds([[39.5, -78], [51, -60]]);
+map.on('moveend', () => { const c = map.getCenter(); history.replaceState(null, '', `#${c.lat.toFixed(3)},${c.lng.toFixed(3)},${map.getZoom()}`); });
+L.control.scale({ metric: false, position: 'bottomright' }).addTo(map);
+map.attributionControl.addAttribution('Maine Mesonet / Maine Climate Office &middot; NOAA RTMA &middot; Natural Earth &middot; GeoNames &middot; search &copy; OpenStreetMap');
+BM.init(map);
+BM.load('basemap.json?v=__V__');
+
+const canvas = document.createElement('canvas');
+canvas.style.position = 'absolute';
+map.getPane('wx').appendChild(canvas);
+
+// ---------------------------------------------------------------- frame data
+const packed = new Map();          // file -> Promise of the gzip bytes
+function bytes(meta) {
+  if (!packed.has(meta.file)) {
+    const p = fetch(`data/${meta.file}?v=${S.man.version}`).then((r) => { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); });
+    p.catch(() => packed.delete(meta.file));
+    packed.set(meta.file, p);
+  }
+  return packed.get(meta.file);
+}
+async function frame(meta) {
+  const stream = new Response(await bytes(meta)).body.pipeThrough(new DecompressionStream('gzip'));
+  return { meta, planes: new Uint8Array(await new Response(stream).arrayBuffer()) };
+}
+
+// value of the product at grid cell k in deg F, or null outside Maine
+function cellValue(f, k, product = S.product) {
+  const g = S.man.grid, n = g.nx * g.ny, d = f.planes;
+  if (!d[k]) return null;
+  const at = (p) => f.meta.offset + (d[p * n + k] - 1) * S.man.step;
+  if (product === 'fine') return at(0);
+  if (product === 'coarse') return at(1);
+  if (product === 'diff') return at(0) - at(1);
+  return at(2) + (product === 'best' ? f.meta.shift : 0);
+}
+
+// ---------------------------------------------------------------- drawing
+function draw() {
+  const size = map.getSize(), w = size.x, h = size.y;
+  canvas.width = w; canvas.height = h;
+  L.DomUtil.setPosition(canvas, map.containerPointToLayerPoint([0, 0]));
+  canvas.style.opacity = S.opacity;
+  const f = S.cur;
+  if (!f) return;
+  const g = S.man.grid, ctx = canvas.getContext('2d'), img = ctx.createImageData(w, h), out = new Uint32Array(img.data.buffer);
+  const ramp = PRODUCTS[S.product].ramp, colors = ramp.colors.map((c) => pack(rgb(c)));
+  // one color per cell, then columns depend only on longitude and rows only on latitude
+  const cell = new Uint32Array(g.nx * g.ny);
+  for (let k = 0; k < cell.length; k++) { const v = cellValue(f, k); if (v !== null) cell[k] = colors[binOf(ramp, v)]; }
+  const cols = Int32Array.from({ length: w }, (_, x) => { const i = Math.round((map.containerPointToLatLng([x, 0]).lng - g.lon0) / g.dd); return i >= 0 && i < g.nx ? i : -1; });
+  for (let y = 0; y < h; y++) {
+    const j = Math.round((g.lat0 - map.containerPointToLatLng([0, y]).lat) / g.dd);
+    if (j < 0 || j >= g.ny) continue;
+    for (let x = 0; x < w; x++) if (cols[x] >= 0) out[y * w + x] = cell[j * g.nx + cols[x]];
+  }
+  ctx.putImageData(img, 0, 0);
+}
+map.on('moveend resize zoomend', draw);
+
+// ---------------------------------------------------------------- stations
+const markers = new Map();
+let openStation = null;
+function stationList() {
+  S.man.stations.forEach((s, k) => {
+    if (markers.has(s.sid)) return;
+    const m = L.marker([s.lat, s.lon], { icon: L.divIcon({ className: 'stn', iconSize: [0, 0] }), keyboard: true, title: s.name, alt: s.name });
+    m.bindPopup('', { maxWidth: 300, minWidth: 250 });
+    m.on('popupopen', () => { openStation = s.sid; popup(s.sid); });
+    m.on('popupclose', () => { if (openStation === s.sid) openStation = null; });
+    markers.set(s.sid, m);
+  });
+}
+const gridAt = (meta, k) => ({ best: meta.rtma[k] + meta.shift, fine: meta.fine[k], rtma: meta.rtma[k] }[S.product]);
+function drawStations() {
+  const meta = S.man.frames[S.i];
+  S.man.stations.forEach((s, k) => {
+    const m = markers.get(s.sid), ob = meta.obs[k];
+    if (!S.stations) { m.remove(); return; }
+    if (!map.hasLayer(m)) m.addTo(map);
+    const el = m.getElement();
+    if (!el) return;
+    const dot = ob === null || S.product === 'diff';
+    el.innerHTML = dot ? '<i class="dot"></i>' : `<span style="border-color:${colorOf(TEMP_RAMP, ob)}">${Math.round(ob)}°</span>`;
+  });
+  if (openStation) popup(openStation);
+}
+function spark(k) {
+  const fr = S.man.frames, obs = fr.map((f) => f.obs[k]), have = obs.filter((v) => v !== null);
+  if (!have.length) return '';
+  const lo = Math.min(...have), hi = Math.max(...have), span = Math.max(1, hi - lo), W = 250, H = 62;
+  const x = (i) => (i / Math.max(1, fr.length - 1)) * W, y = (v) => 4 + (1 - (v - lo) / span) * (H - 8);
+  let d = '', pen = false;
+  obs.forEach((v, i) => { if (v === null) { pen = false; return; } d += `${pen ? 'L' : 'M'}${x(i).toFixed(1)} ${y(v).toFixed(1)}`; pen = true; });
+  const at = obs[S.i] === null ? '' : `<circle cx="${x(S.i)}" cy="${y(obs[S.i])}" r="4"/>`;
+  return `<svg viewBox="-5 0 ${W + 10} ${H}" width="100%" role="img" aria-label="Observed temperature, past 24 hours"><path d="${d}"/>${at}</svg>
+    <div class="range"><span>24 h low ${lo.toFixed(1)}°</span><span>high ${hi.toFixed(1)}°</span></div>`;
+}
+function popup(sid) {
+  const k = S.man.stations.findIndex((s) => s.sid === sid), meta = S.man.frames[S.i], ob = meta.obs[k], g = gridAt(meta, k);
+  const row = (a, b) => `<tr><td>${a}</td><td>${b}</td></tr>`;
+  markers.get(sid).setPopupContent(`<b>${S.man.stations[k].name}</b> <small>${sid} · ${clock(new Date(meta.time))}</small>
+    <table>${row('Observed', ob === null ? 'missing' : `${ob.toFixed(1)} °F`)}${g === undefined ? '' : row(PRODUCTS[S.product].title.replace(' (°F)', ''), `${g.toFixed(1)} °F`)}</table>${spark(k)}`);
+}
+
+// ---------------------------------------------------------------- time
+function label(meta) {
+  const t = new Date(meta.time);
+  let text = `${fmt(t, { weekday: 'short' })} ${clock(t)} ET · ${meta.time.slice(11, 16)}Z`;
+  if (S.product === 'best') text += ` · Mesonet offset ${signed(meta.shift)}°`;
+  if (meta.held && S.product !== 'coarse') text += ` · RTMA held from ${meta.rtma_time.slice(11, 16)}Z`;
+  return text;
+}
+async function show(i) {
+  const fr = S.man.frames;
+  S.i = Math.max(0, Math.min(fr.length - 1, i));
+  $('#rngTime').value = S.i;
+  const meta = fr[S.i];
+  $('#timeLabel').textContent = label(meta);
+  try {
+    const f = await frame(meta);
+    if (S.man.frames[S.i].file !== meta.file) return;
+    S.cur = f; draw(); drawStations();
+  } catch (e) { console.warn(e); $('#status').textContent = 'Could not load that frame'; }
+}
+const loopStart = () => Math.max(0, S.man.frames.length - 1 - S.loop * 12);
+let timer = 0;
+function play(on) {
+  S.playing = on && !!S.man;
+  $('#btnPlay').textContent = S.playing ? 'Pause' : 'Play';
+  clearTimeout(timer);
+  if (!S.playing) return;
+  S.man.frames.slice(loopStart()).forEach((m) => bytes(m).catch(() => {}));          // fetch the loop ahead of time
+  const step = async () => {
+    if (!S.playing) return;
+    const last = S.man.frames.length - 1;
+    await show(S.i >= last || S.i < loopStart() ? loopStart() : S.i + 1);
+    if (S.playing) timer = setTimeout(step, S.i === last ? 1500 : S.speed);
+  };
+  step();
+}
+
+function status() {
+  const fr = S.man.frames, last = new Date(fr[fr.length - 1].time), age = Math.round((Date.now() - last) / 60000);
+  $('#status').textContent = `Latest obs ${clock(last)} ET (${Math.max(0, age)} min old)`;
+  $('#status').classList.toggle('stale', age > 30);
+}
+async function refresh() {
+  try {
+    const r = await fetch('data/manifest.json?t=' + Date.now(), { cache: 'no-store' });
+    if (!r.ok) throw new Error(r.status);
+    const man = await r.json();
+    if (!man.frames.length) throw new Error('no frames');
+    const atEnd = !S.man || S.i === S.man.frames.length - 1, here = S.man && S.man.frames[S.i].time;
+    if (S.man && man.version !== S.man.version) packed.clear();          // late obs can change any frame
+    S.man = man;
+    $('#rngTime').max = man.frames.length - 1;
+    stationList(); status(); about();
+    const j = man.frames.findIndex((f) => f.time === here);
+    if (!S.playing) await show(atEnd || j < 0 ? man.frames.length - 1 : j);
+  } catch (e) { console.warn(e); if (!S.man) $('#status').textContent = 'No data yet: run the "Update viewer" workflow'; else status(); }
+}
+
+// ---------------------------------------------------------------- legend, hover, sources
+function legend() {
+  const p = PRODUCTS[S.product], diff = p.ramp === DIFF_RAMP;
+  const [from, to] = diff ? [-12, 12] : [-20, 95];
+  const first = binOf(p.ramp, from), last = binOf(p.ramp, to);
+  const bins = p.ramp.colors.slice(first, last + 1).map((c, n) => {
+    const lower = p.ramp.levels[first + n - 1];
+    const show = diff ? [-10, -6, -3, -1, 1, 3, 6, 10].includes(lower) : lower % 20 === 0;
+    return `<i><b style="background:${c}"></b>${show ? lower : ''}</i>`;
+  }).join('');
+  $('#legend').innerHTML = `<b class="t">${p.title}</b><div class="bins">${bins}</div><div class="note">${p.note}</div>`;
+}
+function hover(e) {
+  const tip = $('#tip'), f = S.cur;
+  let v = null;
+  if (f) {
+    const g = S.man.grid, i = Math.round((e.latlng.lng - g.lon0) / g.dd), j = Math.round((g.lat0 - e.latlng.lat) / g.dd);
+    if (i >= 0 && i < g.nx && j >= 0 && j < g.ny) v = cellValue(f, j * g.nx + i);
+  }
+  if (v === null) { tip.hidden = true; return; }
+  tip.textContent = `${S.product === 'diff' ? signed(v) : v.toFixed(1)} °F`;
+  tip.hidden = false;
+  const W = map.getSize(), x = e.containerPoint.x, y = e.containerPoint.y;
+  tip.style.left = `${x + 16 + tip.offsetWidth > W.x ? x - tip.offsetWidth - 14 : x + 16}px`;
+  tip.style.top = `${y + 16 + tip.offsetHeight > W.y ? y - tip.offsetHeight - 14 : y + 16}px`;
+}
+map.on('mousemove click', hover);
+map.on('mouseout movestart', () => { $('#tip').hidden = true; });
+
+function about() {
+  const skill = Object.entries((S.man && S.man.skill_mae_f) || {}).map(([k, v]) => `<tr><td>${k}</td><td>${v.toFixed(2)} °F</td></tr>`).join('');
+  $('#about').innerHTML = `<b>Sources and method</b>
+    <p>5-minute temperatures from the <a href="https://mco.umaine.edu/mesonet/" target="_blank" rel="noopener">Maine Mesonet</a> and hourly NOAA RTMA 2.5 km analyses.
+    <b>Best estimate</b> is RTMA plus 60% of the average station-minus-RTMA difference. Frames newer than the latest RTMA hold it and add the average station temperature change since then.</p>
+    <p>Mean error at a station left out of the analysis, past 24 hours:</p><table>${skill}</table>
+    <p>Experimental. Not an official analysis; not for safety decisions.</p>`;
+}
+
+// ---------------------------------------------------------------- location search
+let places = null, pin = null;
+const unpin = () => { if (pin) { pin.remove(); pin = null; } };
+async function geocode(q) {
+  const ll = /^\s*(-?\d+(?:\.\d+)?)\s*[,\s]\s*(-?\d+(?:\.\d+)?)\s*$/.exec(q);
+  if (ll) {
+    const lat = +ll[1], lon = -Math.abs(+ll[2]);
+    return lat > 40 && lat < 50 && lon > -75 && lon < -64 ? { lat, lon } : null;
+  }
+  try {
+    const zip = /^\d{5}$/.test(q), p = new URLSearchParams({ format: 'jsonv2', limit: '1', countrycodes: 'us', [zip ? 'postalcode' : 'q']: zip ? q : `${q}, Maine` });
+    const r = await fetch('https://nominatim.openstreetmap.org/search?' + p);
+    if (!r.ok) throw new Error(r.status);
+    const [hit] = await r.json();
+    return hit ? { lat: +hit.lat, lon: +hit.lon } : null;
+  } catch (e) {          // fallback: the basemap's own town names
+    console.warn('search', e);
+    places = places || (await (await fetch('basemap.json?v=__V__')).json()).places;
+    const hit = places.find((p) => p[0].toLowerCase() === q.split(',')[0].trim().toLowerCase());
+    return hit ? { lat: hit[1], lon: hit[2] } : null;
+  }
+}
+$('#frmFind').onsubmit = async (e) => {
+  e.preventDefault();
+  const q = $('#txtFind').value.trim();
+  if (!q) return;
+  $('#findMsg').textContent = 'Searching…';
+  let hit = null;
+  try { hit = await geocode(q); } catch (err) { console.warn(err); }
+  $('#findMsg').textContent = hit ? '' : 'Not found';
+  if (!hit) return;
+  unpin(); map.closePopup();
+  pin = L.circleMarker([hit.lat, hit.lon], { radius: 7, color: '#111', weight: 2.5, fillColor: '#fff', fillOpacity: 0.9, interactive: false }).addTo(map);
+  map.setView([hit.lat, hit.lon], 9.5);
+  $('#txtFind').blur();
+};
+
+// ---------------------------------------------------------------- controls
+$('#btnPlay').onclick = () => play(!S.playing);
+$('#btnPrev').onclick = () => { play(false); if (S.man) show(S.i - 1); };
+$('#btnNext').onclick = () => { play(false); if (S.man) show(S.i + 1); };
+$('#rngTime').oninput = (e) => { play(false); if (S.man) show(+e.target.value); };
+$('#selLoop').onchange = (e) => { S.loop = +e.target.value; if (S.playing) play(true); };
+$('#selSpeed').onchange = (e) => { S.speed = +e.target.value; };
+$('#selProduct').onchange = (e) => {
+  S.product = e.target.value;
+  $('#tip').hidden = true;
+  legend();
+  if (S.man) show(S.i);
+};
+$('#selRegion').onchange = (e) => {
+  if (!e.target.value) return;
+  unpin(); map.closePopup();
+  map.fitBounds(REGIONS[e.target.value]);
+  e.target.value = '';
+};
+document.addEventListener('keydown', (e) => {
+  if (!S.man || /INPUT|SELECT|BUTTON/.test(e.target.tagName)) return;
+  if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { play(false); show(S.i + (e.key === 'ArrowLeft' ? -1 : 1)); e.preventDefault(); }
+  if (e.key === ' ') { play(!S.playing); e.preventDefault(); }
+}, true);
+$('#rngOpacity').oninput = (e) => { S.opacity = e.target.value / 100; canvas.style.opacity = S.opacity; };
+$('#chkStations').onchange = (e) => { S.stations = e.target.checked; if (S.man) drawStations(); };
+for (const c of document.querySelectorAll('[data-bm]')) c.onchange = () => BM.set({ [c.dataset.bm]: c.checked });
+$('#btnTheme').onclick = () => { const dark = document.body.classList.toggle('dark'); $('#btnTheme').textContent = dark ? 'Light' : 'Dark'; BM.set({ theme: dark ? 'dark' : 'light' }); };
+$('#btnAbout').onclick = () => { $('#about').hidden = !$('#about').hidden; };
+$('#legend').onclick = () => $('#legend').classList.toggle('min');
+if (matchMedia('(max-width: 700px)').matches) $('#legend').classList.add('min');
+legend();
+refresh();
+setInterval(refresh, 120e3);
+})();
