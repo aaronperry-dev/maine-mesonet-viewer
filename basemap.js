@@ -98,6 +98,9 @@
     Object.assign(ctx, style); ctx.stroke();
   }
 
+  // every lake is drawn once it is big enough to see (3 px or more across), at any zoom, so none are hidden by a fixed zoom level
+  const lakeShows = (l, z) => Math.max(l.u1 - l.u0, l.v1 - l.v0) * 256 * Math.pow(2, z) >= 3;
+
   // ------------------------------------------------------------------------------------------------ base canvas: water, land, relief, lakes, rivers
   function drawBase() {
     if (!baseCv) return;
@@ -110,7 +113,7 @@
     ctx.fillStyle = T.land; ctx.fill('evenodd');
     if (opt.relief && relief) drawRelief(ctx, g, T);
     // lakes: fill, then a thin shoreline
-    const lk = data.lakes.filter((l) => l.z <= z + 0.01);
+    const lk = data.lakes.filter((l) => lakeShows(l, z));
     ctx.beginPath();
     for (const f of lk) trace(ctx, f, g, true);
     ctx.fillStyle = T.lake; ctx.fill('evenodd');
@@ -249,7 +252,7 @@
     }
     // shorelines (ocean coast, Great Lakes and the other lakes) sit above the weather layer so they stay visible on every base map, under the political lines
     if (opt.shore) {
-      const lk = data.lakes.filter((l) => l.z <= z + 0.01), w = 0.95 + 0.12 * k;
+      const lk = data.lakes.filter((l) => lakeShows(l, z)), w = 0.95 + 0.12 * k;
       for (const st of [{ strokeStyle: T.shoreCase, lineWidth: w + 1.8 }, { strokeStyle: T.shore, lineWidth: w }]) {
         Object.assign(st, { lineJoin: 'round', lineCap: 'round' });
         strokeAll(ctx, data.coast, g, st);
