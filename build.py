@@ -280,6 +280,28 @@ def inside(rings, lon, lat):
     return result
 
 
+def inside_evenodd(rings, lon, lat):
+    """Even-odd over all rings together, the way the basemap fills land: a ring inside another is a hole."""
+    result = np.zeros(lon.shape, bool)
+    for ring in rings:
+        result ^= inside([ring], lon, lat)
+    return result
+
+
+def water_free(lon, lat):
+    """Cells that are land and not a lake, by the same outlines the page draws as its basemap (Natural Earth).
+
+    Maine's own outline (maine.json) keeps islands but is coarse along the coast; the basemap coastline is finer.
+    A cell counts only if its centre is inside both, and not inside any lake outline.
+    """
+    base = json.loads((HERE / "basemap.json").read_text())
+    near = lambda ring: (max(p[0] for p in ring) > -71.3 and min(p[0] for p in ring) < -66.7
+                         and max(p[1] for p in ring) > 42.9 and min(p[1] for p in ring) < 47.6)
+    land = inside_evenodd([r for r in base["land"] if near(r)], lon, lat)
+    lakes = inside([r for _, r in base["lakes"] if near(r)], lon, lat)
+    return land & ~lakes
+
+
 def lcc_constants(p):
     """Spherical, tangent Lambert conformal: what the page needs to find the cell under a pixel (km)."""
     phi1 = math.radians(p["lat_1"])
@@ -290,7 +312,7 @@ def lcc_constants(p):
 
 
 class Geometry:
-    """RTMA's own cells inside Maine. Nothing is resampled."""
+    """RTMA's own cells over Maine's land, lakes and ocean left out. Nothing is resampled."""
 
     def __init__(self, stations, cache):
         g = np.load(cache / "grid.npz")
@@ -299,7 +321,7 @@ class Geometry:
         proj = pyproj.Proj(params)
         gx, gy = np.meshgrid(self.x, self.y)
         lon, lat = proj(gx * 1000, gy * 1000, inverse=True)
-        inmaine = inside(json.loads((HERE / "maine.json").read_text()), lon, lat)
+        inmaine = inside(json.loads((HERE / "maine.json").read_text()), lon, lat) & water_free(lon, lat)
         self.cj, self.ci = np.nonzero(inmaine)           # row, column of every Maine cell
         j0, j1, i0, i1 = self.cj.min(), self.cj.max() + 1, self.ci.min(), self.ci.max() + 1
         self.mask = inmaine[j0:j1, i0:i1]                # rows run south to north

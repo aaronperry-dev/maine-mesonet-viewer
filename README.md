@@ -15,6 +15,8 @@ One product, the **best estimate**, on RTMA's own 2.5 km cells:
 3. **RTMA detail:** the difference, minus RTMA's disagreement with the stations (RTMA's station values interpolated the same way, minus the Mesonet grid).
 4. **Map:** `Mesonet grid + RTMA detail`. Far from every station this is damped to RTMA + 60% of the mean station difference. Keeping 100% scored 1.38 F with a station left out (hourly, 8 Nov to 14 Dec), the same as RTMA alone, against 1.32 F.
 
+Lakes and ocean are masked out. A 2.5 km cell is kept only if its centre is inside Maine's outline and the base map's land, and not inside a lake outline (Natural Earth, from `basemap.json`).
+
 RTMA is interpolated between its hourly analyses. Frames newer than the latest one hold it, add the average station temperature change since that hour, and average the result with the same estimate from the newer 15-minute RTMA Rapid Update (offset share 0.5).
 
 Colors are 1 °F steps of the RTMA viewer's ramp (2 °F and 5 °F under Layers). The scale is fixed: the bar under the map always shows -40 to 100 °F, and a temperature has the same color at every time step. Cell values appear when zoomed in.

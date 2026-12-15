@@ -1,26 +1,10 @@
+import gzip
 from datetime import datetime, timedelta, timezone
 
 import numpy as np
 import pyproj
 
-from analysis import barnes_matrix, koch_kappa
-from build import SHARE, at_time, encode, lcc_constants, mesonet_shift, parse_rows
-
-STN = np.array([[0, 0], [60, 10], [20, 90], [140, 70], [90, 200]], float)
-
-
-def test_uniform_field_is_reproduced():
-    a = barnes_matrix(STN, np.random.default_rng(1).uniform(-50, 250, (200, 2)), koch_kappa(STN))
-    assert np.allclose(a @ np.full(len(STN), 7.5), 7.5)
-
-
-def test_downscaling_returns_rtma_when_obs_match_it():
-    cells = np.random.default_rng(2).uniform(0, 200, (50, 2))
-    a = barnes_matrix(STN, cells, koch_kappa(STN))
-    rtma, rtma_stn = cells[:, 0] / 10, STN[:, 0] / 10
-    fine = a @ rtma_stn + rtma - a @ rtma_stn
-    assert np.allclose(fine, rtma)
-
+from build import SHARE, inside_evenodd, at_time, analysis, encode, lcc_constants, mesonet_shift, parse_rows
 
 def test_eastern_stamps_become_utc():
     assert parse_rows(["2026-12-14T2230:30,96,12.5"], 2) == {"202612150330": 12.5}
@@ -59,6 +43,38 @@ def test_page_projection_matches_proj():
 
 def test_encoding_never_clips():
     mask = np.ones((1, 3), bool)
-    offset, step, blob = encode(mask, [np.array([-40.0, 0.0, 35.0])] * 3)
-    codes = np.frombuffer(__import__("gzip").decompress(blob), np.uint8)[:3]
+    offset, step, blob = encode(mask, [np.array([-40.0, 0.0, 35.0])])
+    codes = np.frombuffer(gzip.decompress(blob), np.uint8)
     assert np.allclose(offset + (codes - 1.0) * step, [-40, 32, 95], atol=step / 2 + 1e-9)
+
+
+def test_rapid_update_share_is_used_for_offset_and_trend():
+    base, then = np.zeros(3), np.array([2.0, 2.0, 2.0])
+    assert np.isclose(mesonet_shift(then, base, share=0.5), 1.0)
+    assert np.isclose(mesonet_shift(then + 1.0, base, then, share=0.5), 2.0)
+
+
+def test_map_matches_stations_and_keeps_the_statewide_part_far_away():
+    stations = np.array([[0.0, 0.0], [60.0, 0.0], [0.0, 80.0]])
+    rtma_stn, obs = np.array([1.0, 2.0, 3.0]), np.array([3.0, 1.0, 3.5])
+    shift = mesonet_shift(obs, rtma_stn)
+    at = analysis(stations, stations, obs, rtma_stn, rtma_stn, shift, np.ones(3, bool))
+    assert np.allclose(at, obs, atol=0.15)
+    far = np.array([[500.0, 500.0], [600.0, 500.0]])
+    rtma = np.array([-4.0, 6.0])                       # RTMA's own detail must survive
+    grid = analysis(far, stations, obs, rtma, rtma_stn, shift, np.ones(3, bool))
+    assert np.allclose(grid, rtma + shift)
+
+
+def test_a_missing_station_is_ignored():
+    stations = np.array([[0.0, 0.0], [60.0, 0.0]])
+    obs, use = np.array([1.0, np.nan]), np.array([True, False])
+    grid = analysis(stations, stations, obs, np.zeros(2), np.zeros(2), 0.5, use)
+    assert np.isfinite(grid).all() and np.isclose(grid[0], 1.0, atol=0.05)
+
+
+def test_a_ring_inside_a_ring_is_a_hole():
+    square = lambda a, b: [[a, a], [b, a], [b, b], [a, b], [a, a]]
+    lon, lat = np.array([5.0, 5.0, 20.0]), np.array([5.0, 1.0, 5.0])
+    got = inside_evenodd([square(0, 10), square(3, 7)], lon, lat)      # a lake (second ring) inside land
+    assert got.tolist() == [False, True, False]

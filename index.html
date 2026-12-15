@@ -59,7 +59,7 @@
   <h2>How this temperature product is made</h2>
   <ol>
     <li><b>Station readings.</b> 5-minute air temperatures from the <span id="nStations"></span> <a href="https://mco.umaine.edu/mesonet/" target="_blank" rel="noopener">Maine Mesonet</a> stations, read from the data files behind the public Mesonet web page. A reading more than 14 °F from the NOAA analysis is treated as bad and left out.</li>
-    <li><b>Background grid.</b> NOAA's Real-Time Mesoscale Analysis (RTMA), an hourly temperature analysis on a 2.5 km grid. The map draws those grid cells and blends between hours to fill the 5-minute steps.</li>
+    <li><b>Background grid.</b> NOAA's Real-Time Mesoscale Analysis (RTMA), an hourly temperature analysis on a 2.5 km grid. The map draws those grid cells and blends between hours to fill the 5-minute steps. Lakes and ocean are left blank: a cell is drawn only if its centre is on land, using the same Natural Earth outlines as the base map.</li>
     <li><b>Mesonet grid.</b> The station readings are interpolated to every 2.5 km cell (Gaussian optimum interpolation). This comes first and is smooth, because there are only a few stations.</li>
     <li><b>Difference grid.</b> The Mesonet grid is then subtracted from the RTMA grid, cell by cell:
       <p class="formula">Difference = RTMA &minus; Mesonet grid</p></li>
