@@ -40,8 +40,11 @@ jobs:
         run: python build.py --out site/data
       - name: Assemble site
         run: |
-          cp index.html style.css app.js colors.js basemap.js basemap.json leaflet.js leaflet.css LEAFLET-LICENSE site/
+          cp index.html style.css *.js basemap.json leaflet.css LEAFLET-LICENSE site/
           sed -i "s/__V__/${GITHUB_SHA::8}/g" site/index.html site/app.js
+          for f in $(grep -o 'src="[^"?]*\.js' site/index.html | cut -d'"' -f2); do
+            test -f "site/$f" || { echo "::error::site/$f is missing"; exit 1; }
+          done
           touch site/.nojekyll
       - uses: actions/upload-pages-artifact@v3
         with:
