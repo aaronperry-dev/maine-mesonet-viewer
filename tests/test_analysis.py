@@ -1,9 +1,10 @@
 from datetime import datetime, timedelta, timezone
 
 import numpy as np
+import pyproj
 
 from analysis import barnes_matrix, koch_kappa
-from build import SHARE, at_time, mesonet_shift, parse_rows
+from build import SHARE, at_time, encode, lcc_constants, mesonet_shift, parse_rows
 
 STN = np.array([[0, 0], [60, 10], [20, 90], [140, 70], [90, 200]], float)
 
@@ -45,3 +46,19 @@ def test_shift_is_a_share_of_the_mean_offset():
 def test_held_analysis_follows_the_station_trend():
     rtma, then = np.zeros(3), np.array([1.0, 1.0, 1.0])
     assert np.isclose(mesonet_shift(then - 2.0, rtma, then), SHARE * 1.0 - 2.0)
+
+
+def test_page_projection_matches_proj():
+    p = {"proj": "lcc", "a": 6371200.0, "b": 6371200.0, "lon_0": 265.0, "lat_0": 25.0, "lat_1": 25.0, "lat_2": 25.0}
+    c, lon, lat = lcc_constants(p), -69.3, 45.2
+    rho = c["rf"] / np.tan(np.pi / 4 + np.radians(lat) / 2) ** c["n"]
+    theta = c["n"] * np.radians(lon - c["lon0"])
+    x, y = pyproj.Proj(p)(lon, lat)
+    assert np.allclose([rho * np.sin(theta), c["rho0"] - rho * np.cos(theta)], [x / 1000, y / 1000])
+
+
+def test_encoding_never_clips():
+    mask = np.ones((1, 3), bool)
+    offset, step, blob = encode(mask, [np.array([-40.0, 0.0, 35.0])] * 3)
+    codes = np.frombuffer(__import__("gzip").decompress(blob), np.uint8)[:3]
+    assert np.allclose(offset + (codes - 1.0) * step, [-40, 32, 95], atol=step / 2 + 1e-9)
