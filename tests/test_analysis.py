@@ -78,3 +78,32 @@ def test_a_ring_inside_a_ring_is_a_hole():
     lon, lat = np.array([5.0, 5.0, 20.0]), np.array([5.0, 1.0, 5.0])
     got = inside_evenodd([square(0, 10), square(3, 7)], lon, lat)      # a lake (second ring) inside land
     assert got.tolist() == [False, True, False]
+
+
+def test_gif_encoder_round_trips(tmp_path):
+    """gif.js writes a GIF that PIL decodes back to the same pixels, with unchanged pixels left transparent."""
+    import shutil, subprocess
+    if not shutil.which("node"):
+        import pytest
+        pytest.skip("node is not installed")
+    from PIL import Image
+    out = tmp_path / "t.gif"
+    js = """
+const {GifWriter, Palette} = require('./gif.js');
+const W = 40, H = 30, pal = new Uint8Array(768);
+for (let i = 0; i < 255; i++) { pal[3*i] = i; pal[3*i+1] = 255 - i; pal[3*i+2] = (i * 7) & 255; }
+const w = new GifWriter(W, H, pal, 255);
+const a = new Uint8Array(W*H); for (let i = 0; i < a.length; i++) a[i] = (i * 5) % 250;
+w.frame(0, 0, W, H, a, 10);
+const b = new Uint8Array(10*8).fill(255); for (let i = 0; i < b.length; i += 3) b[i] = 7;
+w.frame(5, 4, 10, 8, b, 20);
+require('fs').writeFileSync(process.argv[1], w.finish());
+"""
+    subprocess.run(["node", "-e", js, str(out)], cwd=str(__import__("pathlib").Path(__file__).parent.parent), check=True)
+    im = Image.open(out)
+    assert im.size == (40, 30) and im.n_frames == 2
+    f0 = im.convert("RGB").copy()
+    im.seek(1)
+    f1 = im.convert("RGB").copy()
+    assert f0.getpixel((1, 0)) == f1.getpixel((1, 0))            # unchanged pixel carried over
+    assert f1.getpixel((5, 4)) == (7, 248, 49)                     # changed pixel

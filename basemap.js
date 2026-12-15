@@ -33,7 +33,7 @@
   };
   const FONT = '"Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif';
 
-  let map = null, data = null, baseCv = null, topCv = null, relief = null, pending = 0;
+  let map = null, data = null, baseCv = null, topCv = null, relief = null, pending = 0, forceDpr = 0;
   const opt = { theme: 'light', vector: true, states: true, counties: true, labels: true, relief: false, grat: false, shore: true };
   BM.opt = opt;
 
@@ -64,7 +64,7 @@
   // ------------------------------------------------------------------------------------------------ canvases
   function fitCanvas(c, pad) {
     const size = map.getSize(), px = Math.round(size.x * pad), py = Math.round(size.y * pad);
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const dpr = forceDpr || Math.min(window.devicePixelRatio || 1, 2);
     const cssW = size.x + 2 * px, cssH = size.y + 2 * py;
     const tl = map.containerPointToLayerPoint([-px, -py]);
     c.width = Math.round(cssW * dpr); c.height = Math.round(cssH * dpr);
@@ -74,6 +74,7 @@
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, cssW, cssH);
     const z = map.getZoom(), Sx = 256 * Math.pow(2, z), org = map.getPixelOrigin();
+    c.box = { x: map.layerPointToContainerPoint(tl).x, y: map.layerPointToContainerPoint(tl).y, w: cssW, h: cssH };          // where this canvas sits in the map, in CSS px
     return { ctx, W: cssW, H: cssH, dpr, tl, Sx, ox: org.x + tl.x, oy: org.y + tl.y, z };
   }
 
@@ -277,6 +278,13 @@
     if (!map || queued) return;
     queued = true;
     requestAnimationFrame(() => { queued = false; drawBase(); drawTop(); BM.drawn = (BM.drawn || 0) + 1; if (BM.onDraw) BM.onDraw(); });
+  };
+  // The base map and the lines and names over the data, drawn again at `scale` pixels per CSS pixel on spare canvases (for the GIF tool). The page's own canvases are untouched.
+  BM.snapshot = function (scale) {
+    const keep = [baseCv, topCv, BM.labelBoxes, BM.towns];
+    baseCv = document.createElement('canvas'); topCv = document.createElement('canvas'); forceDpr = scale;
+    try { drawBase(); drawTop(); return { base: baseCv, top: topCv }; }
+    finally { [baseCv, topCv, BM.labelBoxes, BM.towns] = keep; forceDpr = 0; }
   };
   BM.pending = () => queued;          // a redraw is queued: the label boxes are about to change
   BM.set = function (o) { Object.assign(opt, o); BM.redraw(); };

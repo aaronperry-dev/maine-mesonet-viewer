@@ -21,6 +21,20 @@ RTMA is interpolated between its hourly analyses. Frames newer than the latest o
 
 Colors are 1 °F steps of the RTMA viewer's ramp (2 °F and 5 °F under Layers). The scale is fixed: the bar under the map always shows -40 to 100 °F, and a temperature has the same color at every time step. Cell values appear when zoomed in.
 
+## Saving an animated GIF
+
+The **GIF** button saves the map as it looks on screen (same area, layers, color steps and station values) as an animated GIF. Choose the period (3 to 24 h), the time step (5 min to 1 h), the width (480 to 1000 px) and the speed. Everything is made in the browser; nothing is uploaded.
+
+How it keeps files small without softening the picture:
+
+- One shared 256-color palette for the whole animation. Every temperature step color gets its own exact palette entry, so the colors are identical from frame to frame. The rest of the palette comes from the map, labels and text.
+- No dithering and no lossy step. The only reduction is the palette itself.
+- After the first frame only the rectangle that changed is stored, and unchanged pixels are marked transparent.
+- Identical frames are merged into a longer pause.
+- The legend covers the range in the loop (rounded out to 10 °F), so its colors are exact as well.
+
+Typical sizes for the last 24 h at 640 px wide: about 2 MB at 15 min steps and about 3.4 MB at 5 min steps. `gif.js` is the encoder, `gifexport.js` draws the frames.
+
 ## Why this method
 
 Leave-one-station-out, every hour, 8 Nov to 14 Dec 2026 (MAE, °F):

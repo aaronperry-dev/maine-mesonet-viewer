@@ -355,6 +355,54 @@ $('#chkStations').onchange = (e) => { S.stations = e.target.checked; if (S.man) 
 for (const c of document.querySelectorAll('[data-bm]')) c.onchange = () => BM.set({ [c.dataset.bm]: c.checked });
 $('#btnTheme').onclick = () => { const dark = document.body.classList.toggle('dark'); $('#btnTheme').textContent = dark ? 'Light' : 'Dark'; BM.set({ theme: dark ? 'dark' : 'light' }); };
 $('#btnAbout').onclick = () => { $('#about').hidden = !$('#about').hidden; };
+
+// ---------------------------------------------------------------- animated GIF (gif.js and gifexport.js do the work)
+const gif = { busy: false, cancel: false, url: null, file: null };
+function gifInfo() {
+  const n = GifExport.pick(S.man.frames.length, +$('#gifHours').value, +$('#gifStep').value).length, d = GifExport.dims(map, +$('#gifWidth').value, n);
+  $('#gifInfo').textContent = `${n} frames, ${d.w} \u00d7 ${d.h} px. Smaller files: a longer step, a smaller width, or 2 or 5 \u00b0F color steps under Layers.`;
+}
+function gifReset() {
+  if (gif.url) { URL.revokeObjectURL(gif.url); gif.url = null; }
+  $('#gifOut').hidden = true; $('#gifSave').hidden = true; $('#gifShare').hidden = true;
+}
+$('#btnGif').onclick = () => {
+  if (!S.man) return;
+  play(false); map.closePopup(); gifReset();
+  const hours = [3, 6, 12, 24].includes(S.loop) ? S.loop : 24;
+  $('#gifHours').value = hours; $('#gifStep').value = $('#gifStep').value || 15;
+  $('#gif').hidden = false; gifInfo();
+};
+for (const id of ['#gifHours', '#gifStep', '#gifWidth']) $(id).onchange = () => { gifReset(); gifInfo(); };
+$('#gifClose').onclick = () => { gif.cancel = true; gifReset(); $('#gif').hidden = true; };
+$('#gifGo').onclick = async () => {
+  if (gif.busy) { gif.cancel = true; return; }
+  gifReset(); gif.busy = true; gif.cancel = false;
+  $('#gifGo').textContent = 'Cancel'; $('#gifBusy').hidden = false;
+  for (const id of ['#gifHours', '#gifStep', '#gifWidth', '#gifSpeed']) $(id).disabled = true;
+  const began = performance.now();
+  try {
+    const delay = +$('#gifSpeed').value;
+    const res = await GifExport.run({ hours: +$('#gifHours').value, step: +$('#gifStep').value, width: +$('#gifWidth').value, delay, hold: 150 },
+      { map, BM, S, ramp: TEMP_RAMP, shadeRGB, frame },
+      (msg, frac) => { $('#gifMsg').textContent = msg; $('#gifProg').value = frac; }, () => gif.cancel);
+    if (res) {
+      const last = new Date(S.man.frames[S.man.frames.length - 1].time);
+      const name = `maine-temperature-${fmt(last, { year: 'numeric', month: '2-digit', day: '2-digit' }).replace(/\D/g, '')}-${clock(last).replace(/\D/g, '').padStart(4, '0')}ET.gif`;
+      const blob = new Blob([res.bytes], { type: 'image/gif' });
+      gif.url = URL.createObjectURL(blob); gif.file = new File([blob], name, { type: 'image/gif' });
+      $('#gifImg').src = gif.url; $('#gifOut').hidden = false;
+      $('#gifSize').textContent = `${(blob.size / 1048576).toFixed(2)} MB, ${res.frames} frames, ${res.width} \u00d7 ${res.height} px, ${res.colors} colors, made in ${Math.round((performance.now() - began) / 1000)} s`;
+      $('#gifSave').href = gif.url; $('#gifSave').download = name; $('#gifSave').hidden = false;
+      $('#gifShare').hidden = !(navigator.canShare && navigator.canShare({ files: [gif.file] }));
+    } else $('#gifMsg').textContent = 'Cancelled';
+  } catch (e) { console.error(e); $('#gifMsg').textContent = 'Could not make the GIF: ' + e.message; }
+  gif.busy = false; $('#gifGo').textContent = 'Make GIF';
+  for (const id of ['#gifHours', '#gifStep', '#gifWidth', '#gifSpeed']) $(id).disabled = false;
+  if (!$('#gifOut').hidden || $('#gifMsg').textContent === 'Cancelled') $('#gifBusy').hidden = true;
+};
+$('#gifShare').onclick = () => { if (gif.file) navigator.share({ files: [gif.file], title: 'Maine 2.5 km temperature' }).catch(() => {}); };
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('#gif').hidden && !gif.busy) $('#gifClose').click(); });
 refresh();
 setInterval(refresh, 120e3);
 })();

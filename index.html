@@ -35,6 +35,7 @@
     <label><input type="checkbox" data-bm="grat"> Lat/lon grid</label>
   </div></details>
   <button id="btnTheme" type="button">Dark</button>
+  <button id="btnGif" type="button">GIF</button>
   <button id="btnAbout" type="button">Sources</button>
 </header>
 <main>
@@ -53,6 +54,22 @@
   <select id="selSpeed" aria-label="Loop speed"><option value="250">Slow</option><option value="120" selected>Normal</option><option value="60">Fast</option></select>
   <span id="credit">Data compiled and map created by Aaron Perry (<a href="https://aaronperry-dev.github.io" target="_blank" rel="noopener">aaronperry-dev.github.io</a>). Not affiliated with the Maine Mesonet program or the University of Maine. <a href="#method" id="lnkMethod">How this is made &darr;</a></span>
 </footer>
+</div>
+<div id="gif" hidden role="dialog" aria-modal="true" aria-labelledby="gifTitle">
+  <div class="box">
+    <h2 id="gifTitle">Save an animated GIF</h2>
+    <p class="hint">Saves the map as it is on screen now: the same area, layers, colors and station values. Every temperature keeps one exact color for the whole animation.</p>
+    <div class="opts">
+      <label>Period <select id="gifHours"><option value="3">Last 3 h</option><option value="6">Last 6 h</option><option value="12">Last 12 h</option><option value="24">Last 24 h</option></select></label>
+      <label>Time step <select id="gifStep"><option value="5">5 min</option><option value="10">10 min</option><option value="15">15 min</option><option value="30">30 min</option><option value="60">1 h</option></select></label>
+      <label>Width <select id="gifWidth"><option value="480">Small, 480 px</option><option value="640">Medium, 640 px</option><option value="800">Large, 800 px</option><option value="1000">Largest, 1000 px</option></select></label>
+      <label>Speed <select id="gifSpeed"><option value="15">Slow</option><option value="10">Normal</option><option value="6">Fast</option></select></label>
+    </div>
+    <p id="gifInfo" class="hint"></p>
+    <div id="gifBusy" hidden><progress id="gifProg" max="1" value="0"></progress> <span id="gifMsg"></span></div>
+    <div id="gifOut" hidden><img id="gifImg" alt="Preview of the animated GIF"><p id="gifSize"></p></div>
+    <div class="row"><button id="gifGo" type="button">Make GIF</button> <a id="gifSave" class="btn" hidden>Download</a> <button id="gifShare" type="button" hidden>Share</button> <button id="gifClose" type="button">Close</button></div>
+  </div>
 </div>
 <section id="method">
   <p class="disclaimer"><b>Not affiliated.</b> This page and its author are not affiliated with, or endorsed by, the Maine Mesonet program or the University of Maine. It is an independent, experimental project and not an official analysis. Do not rely on it for safety decisions.</p>
@@ -83,6 +100,8 @@
 <script src="leaflet.js?v=__V__"></script>
 <script src="basemap.js?v=__V__"></script>
 <script src="colors.js?v=__V__"></script>
+<script src="gif.js?v=__V__"></script>
+<script src="gifexport.js?v=__V__"></script>
 <script src="app.js?v=__V__"></script>
 </body>
 </html>
