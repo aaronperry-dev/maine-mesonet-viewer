@@ -21,7 +21,7 @@
     <option value="western">Western Mountains</option><option value="midcoast">Midcoast</option><option value="downeast">Down East</option>
     <option value="central">Central and Penobscot</option><option value="aroostook">Aroostook</option>
   </select>
-  <label>Opacity <input type="range" id="rngOpacity" min="30" max="100" value="90"></label>
+  <label>Opacity <input type="range" id="rngOpacity" min="30" max="100" value="100"></label>
   <details id="layers"><summary>Layers</summary><div>
     <b>Detail</b>
     <label>Color steps <select id="selShade"><option value="1">1 °F</option><option value="2">2 °F</option><option value="5">5 °F (RTMA bands)</option></select></label>
@@ -39,10 +39,10 @@
 </header>
 <main>
   <div id="map" role="application" aria-label="Temperature map"></div>
-  <div id="legend"></div>
   <div id="tip" hidden></div>
   <aside id="about" hidden></aside>
 </main>
+<div id="legend" role="img" aria-label="Temperature color scale, minus 40 to 100 degrees Fahrenheit"></div>
 <footer>
   <button id="btnPlay" type="button">Play</button>
   <button id="btnPrev" type="button" aria-label="Previous frame">&#9664;</button>

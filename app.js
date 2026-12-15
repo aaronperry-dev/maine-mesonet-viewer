@@ -4,13 +4,10 @@
 'use strict';
 (function () {
 const $ = (s) => document.querySelector(s);
-const S = { man: null, i: 0, playing: false, opacity: 0.9, cur: null, loop: 24, speed: 120, stations: true, shade: 1, numbers: true };
-const TITLE = 'Best Estimate (°F)';
-
+const S = { man: null, i: 0, playing: false, opacity: 1, cur: null, loop: 24, speed: 120, stations: true, shade: 1, numbers: true };
 const rgb = (h) => [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)];
 const pack = (c) => (0xff000000 | (c[2] << 16) | (c[1] << 8) | c[0]) >>> 0;
 const binOf = (ramp, v) => { let k = 0; while (k < ramp.levels.length && v >= ramp.levels[k]) k++; return k; };
-const colorOf = (ramp, v) => ramp.colors[binOf(ramp, v)];
 
 // Fine shading: the same ramp, with each bin's color placed at the bin's middle and blended between.
 function blend(ramp, v) {
@@ -28,6 +25,7 @@ const clock = (t) => fmt(t, { hour: 'numeric', minute: '2-digit' });
 const signed = (v) => (Math.abs(v) < 0.05 ? '0.0' : `${v > 0 ? '+' : '−'}${Math.abs(v).toFixed(1)}`);
 
 // ---------------------------------------------------------------- map
+legend();          // before the map is sized, so the first view fits under it
 const map = L.map('map', { minZoom: 5, maxZoom: 12.5, zoomSnap: 0.25, zoomDelta: 0.5, wheelPxPerZoomLevel: 90, zoomAnimation: false, fadeAnimation: false, markerZoomAnimation: false });
 for (const [n, z] of [['base', 200], ['wx', 250], ['bnd', 300]]) { const p = map.createPane(n); p.style.zIndex = z; p.style.pointerEvents = 'none'; }
 const REGIONS = {
@@ -113,12 +111,9 @@ function draw() {
   if (!f) return;
   const g = S.man.grid, { idx, img } = lookup(w, h), ctx = canvas.getContext('2d'), out = new Uint32Array(img.data.buffer);
   const ramp = TEMP_RAMP, colors = new Map(), cell = new Uint32Array(g.nx * g.ny);
-  let lo = Infinity, hi = -Infinity;
   for (let k = 0; k < cell.length; k++) {
     const v = cellValue(f, k);
     if (v === null) continue;
-    if (v < lo) lo = v;
-    if (v > hi) hi = v;
     const q = S.shade === 5 ? binOf(ramp, v) : Math.floor(v / S.shade);
     let c = colors.get(q);
     if (c === undefined) colors.set(q, (c = pack(shadeRGB(ramp, v))));
@@ -127,7 +122,6 @@ function draw() {
   for (let p = 0; p < out.length; p++) out[p] = idx[p] < 0 ? 0 : cell[idx[p]];
   ctx.putImageData(img, 0, 0);
   if (S.numbers) numbers(ctx, f);
-  legend(lo, hi);
 }
 map.on('moveend resize zoomend', draw);
 if (window.ResizeObserver) new ResizeObserver(() => map.invalidateSize()).observe($('#map'));          // the header can grow after load
@@ -175,7 +169,7 @@ function drawStations() {
     if (!map.hasLayer(m)) m.addTo(map);
     const el = m.getElement();
     if (!el) return;
-    el.innerHTML = ob === null ? '<i class="dot"></i>' : `<span style="border-color:${colorOf(TEMP_RAMP, ob)}">${Math.round(ob)}°</span>`;
+    el.innerHTML = ob === null ? '<i class="dot"></i>' : `<span style="border-color:rgb(${shadeRGB(TEMP_RAMP, ob)})">${Math.round(ob)}°</span>`;
   });
   if (openStation) popup(openStation);
 }
@@ -259,22 +253,21 @@ async function refresh() {
 }
 
 // ---------------------------------------------------------------- legend, hover, sources
-let legendKey = '';
-function legend(lo, hi) {          // spans the values on screen, so each shade can be read
-  let from = 30, to = 50;
-  if (lo !== undefined) {
-    from = Math.floor((lo - 1) / 5) * 5; to = Math.ceil((hi + 1) / 5) * 5;
-    while (to - from < 20) { from -= 5; if (to - from < 20) to += 5; }
+// One fixed scale: the whole ramp, the same colors for the same temperatures at every time step.
+function legend() {
+  const from = TEMP_RAMP.levels[0], to = TEMP_RAMP.levels[TEMP_RAMP.levels.length - 1];          // -40 to 100 F
+  const bar = document.createElement('canvas');
+  bar.width = to - from; bar.height = 1;          // one pixel per degree
+  const ctx = bar.getContext('2d');
+  for (let v = from; v < to; v++) {
+    ctx.fillStyle = `rgb(${shadeRGB(TEMP_RAMP, v + 0.5)})`;
+    ctx.fillRect(v - from, 0, 1, 1);
   }
-  const key = [S.shade, from, to].join();
-  if (key === legendKey) return;
-  legendKey = key;
-  const step = S.shade === 5 ? 1 : S.shade;
-  let bar = '', ticks = '';
-  for (let v = from; v < to; v += step) bar += `<i style="background:rgb(${shadeRGB(TEMP_RAMP, v + step / 2)})"></i>`;
-  const every = to - from > 45 ? 10 : 5;
-  for (let v = Math.ceil(from / every) * every; v <= to; v += every) ticks += `<span style="left:${((v - from) / (to - from)) * 100}%">${v}</span>`;
-  $('#legend').innerHTML = `<b class="t">${TITLE}</b><div class="bar">${bar}</div><div class="ticks">${ticks}</div><div class="note">RTMA plus the Mesonet offset</div>`;
+  let ticks = '';
+  for (let v = from; v <= to; v += 10) ticks += `<span${v % 20 ? ' class="minor"' : ''} style="left:${((v - from) / (to - from)) * 100}%">${v}</span>`;
+  $('#legend').replaceChildren(bar);
+  $('#legend').insertAdjacentHTML('afterbegin', '<b class="t">Temperature (°F)</b>');
+  $('#legend').insertAdjacentHTML('beforeend', `<div class="ticks">${ticks}</div>`);
 }
 function hover(e) {
   const tip = $('#tip'), f = S.cur;
@@ -357,14 +350,11 @@ document.addEventListener('keydown', (e) => {
 }, true);
 $('#rngOpacity').oninput = (e) => { S.opacity = e.target.value / 100; canvas.style.opacity = S.opacity; };
 $('#chkNumbers').onchange = (e) => { S.numbers = e.target.checked; draw(); };
-$('#selShade').onchange = (e) => { S.shade = +e.target.value; draw(); };
+$('#selShade').onchange = (e) => { S.shade = +e.target.value; legend(); draw(); if (S.man) drawStations(); };
 $('#chkStations').onchange = (e) => { S.stations = e.target.checked; if (S.man) drawStations(); };
 for (const c of document.querySelectorAll('[data-bm]')) c.onchange = () => BM.set({ [c.dataset.bm]: c.checked });
 $('#btnTheme').onclick = () => { const dark = document.body.classList.toggle('dark'); $('#btnTheme').textContent = dark ? 'Light' : 'Dark'; BM.set({ theme: dark ? 'dark' : 'light' }); };
 $('#btnAbout').onclick = () => { $('#about').hidden = !$('#about').hidden; };
-$('#legend').onclick = () => $('#legend').classList.toggle('min');
-if (matchMedia('(max-width: 700px)').matches) $('#legend').classList.add('min');
-legend();
 refresh();
 setInterval(refresh, 120e3);
 })();

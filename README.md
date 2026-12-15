@@ -14,7 +14,7 @@ One product, the **best estimate**, on RTMA's own 2.5 km cells:
 
 RTMA is interpolated between its hourly analyses. Frames newer than the latest one hold it, add the average station temperature change since that hour, and average the result with the same estimate from the newer 15-minute RTMA Rapid Update (offset share 0.5).
 
-Colors are 1 °F steps of the RTMA viewer's ramp (2 °F and 5 °F under Layers). Cell values appear when zoomed in.
+Colors are 1 °F steps of the RTMA viewer's ramp (2 °F and 5 °F under Layers). The scale is fixed: the bar under the map always shows -40 to 100 °F, and a temperature has the same color at every time step. Cell values appear when zoomed in.
 
 ## Why this method
 
