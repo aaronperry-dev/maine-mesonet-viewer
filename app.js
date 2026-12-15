@@ -51,7 +51,17 @@ map.getPane('wx').appendChild(canvas);
 const packed = new Map();          // file -> Promise of the gzip bytes
 function bytes(meta) {
   if (!packed.has(meta.file)) {
-    const p = fetch(`data/${meta.file}?v=${S.man.version}`).then((r) => { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); });
+    const get = async () => {                       // GitHub Pages sometimes answers 429/503 under a burst or during an update: wait and try again
+      for (let tries = 0; ; tries++) {
+        try {
+          const r = await fetch(`data/${meta.file}?v=${S.man.version}`);
+          if (r.ok) return r.arrayBuffer();
+          if (r.status < 429 || (r.status > 429 && r.status < 500) || tries >= 5) throw new Error(`The server answered ${r.status} for a data file. Wait a minute and try again.`);
+        } catch (e) { if (tries >= 5 || /^The server/.test(e.message)) throw e; }
+        await new Promise((ok) => setTimeout(ok, 400 * 2 ** tries));
+      }
+    };
+    const p = get();
     p.catch(() => packed.delete(meta.file));
     packed.set(meta.file, p);
   }

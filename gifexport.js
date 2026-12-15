@@ -66,9 +66,9 @@ async function run(opt, api, progress, cancelled) {
 
   // ---- 1. the data for every frame
   const planes = [];
-  for (let i = 0; i < ids.length; i += 8) {
+  for (let i = 0; i < ids.length; i += 4) {
     progress(`Loading data ${i} of ${ids.length}`, i / ids.length * 0.15);
-    const got = await Promise.all(ids.slice(i, i + 8).map((k) => frame(man.frames[k])));
+    const got = await Promise.all(ids.slice(i, i + 4).map((k) => frame(man.frames[k])));
     got.forEach((f) => planes.push(f));
     if (cancelled()) return null;
   }
